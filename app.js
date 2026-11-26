@@ -4,12 +4,13 @@
 // 0.3.0：案内中・移行中のラベル、うなずきの自動検出、重力センサーによる傾き補正、外カメラ、映像の保存（任意）
 // 0.4.0：姿勢の間に基準を挟む、posture-labとの同時計測用の案内、色の判定を厳しく（マーカー自身の色の幅から決める）、大きさの急変を除外、色の重なりの警告
 // 0.5.0：本実験用。被験者・条件・回の入力とファイル名、「スタンド固定」の案内、猫背、時計の組、画面の消灯防止、終了時の品質判定
+// 0.8.0：進行表 P-20261127（読み上げの見直し、長い文の区間は案内5秒）、進行表の外の読み上げの見直し
 // 0.7.0：開始・終了の音（posture-lab がマイクで聞いて自動で始まる）
 // 0.7.0：本実験の手順（stand・dual）を進行表（protocol.js、posture-lab と同じファイル）で固定の長さに。基準は6秒、最後のうなずきの前に基準、うなずきの声かけ
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.7.0';
+const VERSION = '0.8.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -494,7 +495,7 @@ function takeSnapshot() {
   if (S.phase === 'frozen') setPhase('live');
   $('snapBtn').disabled = true; $('retakeBtn').disabled = true;
   const sec = +$('snapTimer').value;
-  if (sec) say('撮影します。正面を見て、楽な姿勢でいてください');
+  if (sec) say('撮影します。姿勢を正して、正面を見てください');
   countdown(sec, () => {
     const img = grab(); if (!img) return;
     S.snapImg = img; S.img = img;
@@ -756,7 +757,7 @@ async function runTimetable(sch) {
 async function runProtocol(hold, trans) {
   const tok = S.rec, alive = () => S.rec === tok;
   setStage('prep', '準備', -1); await sleep(2000); if (!alive()) return;
-  setStage('nod', 'うなずき', -1); beep(1000, 200); S.rec.events.push(ev('sync_cue', { which: 'start' })); say('素早く1回うなずいてください');
+  setStage('nod', 'うなずき', -1); beep(1000, 200); S.rec.events.push(ev('sync_cue', { which: 'start' })); say('大きく、素早く1回うなずいてください');
   await nodOrTimeout('start', NOD.startMax); if (!alive()) return;
   await sleep(NOD.after); if (!alive()) return;
   for (let i = 0; i < PROTOCOL.length; i++) {
@@ -771,7 +772,7 @@ async function runProtocol(hold, trans) {
     if (!alive()) return;
     if (i === 0) setBaseReference();
   }
-  setStage('nod', 'うなずき', PROTOCOL.length); beep(1000, 200); S.rec.events.push(ev('sync_cue', { which: 'end' })); say('最後に、素早く1回うなずいてください');
+  setStage('nod', 'うなずき', PROTOCOL.length); beep(1000, 200); S.rec.events.push(ev('sync_cue', { which: 'end' })); say('最後に、大きく、素早く1回うなずいてください');
   const ok = await nodOrTimeout('end', NOD.endMax); if (!alive()) return;
   if (ok) await sleep(NOD.after + 500); if (!alive()) return;
   stopRec(ok ? '最後のうなずきを検出しました。自動の案内が終わりました。保存してください。' : '最後のうなずきを検出できないまま、待ち時間が終わりました。保存してください。');
@@ -831,7 +832,7 @@ $('syncBtn').onclick = () => { if (S.rec) { S.rec.events.push(ev('sync')); setSt
 function protocolNote() {
   if ($('protocol').value !== 'auto') { $('protocolNote').textContent = '手動：姿勢を変えるたびにラベルを押してください。記録停止も手動です。'; return; }
   const sch = TIMETABLE[$('preset').value];
-  if (sch) { $('protocolNote').textContent = `進行表 ${sch.protocolVersion}（${PP.NAMES[sch.kind]}）：${sch.segments.map(x => x.nod ? 'うなずき' : `${x.label}(${x.holdSec})`).join(' → ')}。区間の長さは固定（案内${sch.sec.guide}秒＋移行${sch.sec.trans}秒＋区間）。全${Math.floor(sch.total / 60)}分${Math.round(sch.total % 60)}秒。posture-lab でも同じ進行表を選んでください。`; return; }
+  if (sch) { $('protocolNote').textContent = `進行表 ${sch.protocolVersion}（${PP.NAMES[sch.kind]}）：${sch.segments.map(x => x.nod ? 'うなずき' : `${x.label}(${x.holdSec})`).join(' → ')}。区間の長さは固定（案内${sch.sec.guide}秒、長い文は${sch.sec.longGuide}秒＋移行${sch.sec.trans}秒＋区間）。全${Math.floor(Math.round(sch.total) / 60)}分${String(Math.round(sch.total) % 60).padStart(2, '0')}秒。posture-lab でも同じ進行表を選んでください。`; return; }
   const steps = PRESETS[$('preset').value].map(x => x[0]);
   $('protocolNote').textContent = `自動：うなずき → ${steps.join(' → ')} → うなずき（姿勢と基準で${steps.length}区間）。姿勢の間には必ず基準が入ります。うなずきを検出したら次へ進み、最後のうなずきを検出したら終わります。`;
 }
