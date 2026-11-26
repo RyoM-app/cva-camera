@@ -4,6 +4,7 @@
 // 0.3.0：案内中・移行中のラベル、うなずきの自動検出、重力センサーによる傾き補正、外カメラ、映像の保存（任意）
 // 0.4.0：姿勢の間に基準を挟む、posture-labとの同時計測用の案内、色の判定を厳しく（マーカー自身の色の幅から決める）、大きさの急変を除外、色の重なりの警告
 // 0.5.0：本実験用。被験者・条件・回の入力とファイル名、「スタンド固定」の案内、猫背、時計の組、画面の消灯防止、終了時の品質判定
+// 0.8.0：部分の取り直し・追加の収録（区間ごとの検出率、選んだ区間だけの短い進行表、取り直しコード）
 // 0.8.0：「同じ設定で次の回へ」（マーカーを今の映像で確かめてから引き継ぐ）、スクロールしても映像が上部についてくる（畳める）
 // 0.8.0：進行表 P-20261127（読み上げの見直し、長い文の区間は案内5秒）、進行表の外の読み上げの見直し
 // 0.7.0：開始・終了の音（posture-lab がマイクで聞いて自動で始まる）
@@ -20,7 +21,7 @@ const QUALITY = {
   nodsMinimum: 1,
   maxColorClash: 0.3,           // 同じ色が肌・服・背景にマーカーの30%以上 → 追跡が外れやすい
 };
-const SUBJECT_KEY = 'cva-camera.subject.v1', SUBJECTS_KEY = 'cva-camera.subjects.v1';   // 前回の入力と、被験者ごとの L・眼鏡
+const SUBJECT_KEY = 'cva-camera.subject.v1', SUBJECTS_KEY = 'cva-camera.subjects.v1', RETAKE_KEY = 'cva-camera.retakes.v1';   // RETAKE_KEY：元の回ごとの取り直しの回数   // 前回の入力と、被験者ごとの L・眼鏡
 const $ = id => document.getElementById(id);
 const video = $('video'), snap = $('snap'), overlay = $('overlay'), octx = overlay.getContext('2d');
 const proc = document.createElement('canvas'), pctx = proc.getContext('2d', { willReadFrequently: true });
@@ -380,6 +381,7 @@ function record(t, meta, ang) {
   row.valid = ang.cva === null ? 0 : 1;
   row.device_roll_deg = S.devRoll === null ? '' : +S.devRoll.toFixed(2); row.device_pitch_deg = S.devPitch === null ? '' : +S.devPitch.toFixed(2);
   row.wall_ms = wallMs(t);   // 0.5.1：最後の列に追加（既存の列の位置は変えない）
+  row.retake_index = S.rec.retake && S.retakeIndex !== null && S.retakeIndex !== undefined ? S.retakeIndex : '';   // 0.8.0：取り直しの回の中での区間の順番（取り直し以外は空）
   S.rec.rows.push(row);
   if (S.rec.rows.length % 15 === 0) $('recStatus').textContent = `記録中：${S.rec.rows.length}行（${((t - S.rec.t0) / 1000).toFixed(0)}秒）・${S.rowLabel}`;
 }
@@ -554,7 +556,7 @@ function setLabel(l, log = true) {   // 手動のラベル
 function setStage(stage, rowLabel, step = S.step) {   // 自動の案内の区間
   S.stage = stage; S.rowLabel = rowLabel; S.step = step;
   if (stage === 'hold') setLabel(PROTOCOL[step], false);
-  if (S.rec) S.rec.events.push(ev('stage', { stage, label: rowLabel, step, target_label: step >= 0 && step < PROTOCOL.length ? PROTOCOL[step] : '' }));
+  if (S.rec) S.rec.events.push(ev('stage', { stage, label: rowLabel, step, target_label: step >= 0 && step < PROTOCOL.length ? PROTOCOL[step] : '', retakeIndex: S.retakeIndex ?? null }));
 }
 // ---------------------------------------------------------------- 被験者・条件・回（前回の値を覚える）
 const COND_NAMES = { fixed: '固定', hand: '手持ち', practice: '練習' };
@@ -618,13 +620,18 @@ function startRec() {
   const auto = $('protocol').value === 'auto', hold = Math.max(3, +$('holdSec').value || 10) * 1000, trans = Math.max(0, +$('transSec').value || 0) * 1000, sec = +$('recTimer').value;
   if (sec) say('記録を始めます。写真と同じ位置で、正面を向いてください');
   countdown(sec, () => {
-    const preset = $('preset').value, sched = auto ? TIMETABLE[preset] ?? null : null; PROTOCOL = PRESETS[preset].map(x => x[0]); SAYS = PRESETS[preset].map(x => x[1]); SECS = PRESETS[preset].map(x => x[2] ?? null);
+    const preset = $('preset').value, rt = auto && S.retake && S.retake.kind === preset ? S.retake : null, sched = auto ? (rt ? rt.sch : TIMETABLE[preset] ?? null) : null; PROTOCOL = PRESETS[preset].map(x => x[0]); SAYS = PRESETS[preset].map(x => x[1]); SECS = PRESETS[preset].map(x => x[2] ?? null);
     S.rec = { rows: [], events: [], t0: performance.now(), startedAt: new Date().toISOString(), protocol: auto ? { preset, steps: PROTOCOL, guidance: SAYS, guidanceVersion: preset === 'basic' ? null : GUIDANCE_VERSION, fixedSec: SECS, durationSec: DURATION_SEC, baseFeedback: preset === 'basic' || !$('quickBase').checked ? null : BASE_FB, holdMs: hold, transitionMs: trans, nod: NOD, quickBaseline: $('quickBase').checked && !sched ? { minMs: 5000, windowMs: 3000, rangeDeg: 2 } : null, protocolVersion: sched ? sched.protocolVersion : null, timetable: sched } : null };
     if (sched) { S.rec.protocol.holdMs = S.rec.protocol.transitionMs = null; S.rec.protocol.baseFeedback = BASE_FB; }
     S.step = -1;
     if (auto) { S.stage = 'prep'; S.rowLabel = '準備'; } else { S.stage = 'manual'; S.rowLabel = S.label; }
     S.rec.subject = subj;
-    S.rec.carriedOver = S.carry ?? null; S.carry = null; $('nextRunPanel').hidden = true;
+    S.rec.carriedOver = S.carry ?? null; S.carry = null; $('nextRunPanel').hidden = true; $('retakePanel').hidden = true;
+    if (rt) {   // 取り直し：ファイル名に r1, r2… を付ける（元の回ごとに数える）
+      const counts = readJSON(RETAKE_KEY, {}); rt.k = (counts[rt.of.file] || 0) + 1; counts[rt.of.file] = rt.k; writeJSON(RETAKE_KEY, counts);
+      S.rec.retake = { code: rt.code, steps: rt.steps, labels: rt.labels, k: rt.k, of: rt.of, version: rt.sch.retake.version };
+      S.retake = null;
+    } else $('retakeBig').hidden = true;
     S.rec.clock = { dateNowMs: Date.now(), perfNowMs: +performance.now().toFixed(3), timeOrigin: performance.timeOrigin, note: '記録開始時の Date.now() と performance.now() の組。2台の時計のずれを後で見積もるため' };
     S.rec.events.push(ev('record_start'));
     startVideo();
@@ -729,6 +736,7 @@ async function runTimetable(sch) {
   S.rec.events.push(ev('timetable_start', { protocolVersion: sch.protocolVersion, kind: sch.kind, t0_perf_ms: +t0.toFixed(1), t0_wall_ms: wallMs(t0) }));
   setStage('prep', '準備', -1);
   for (const g of sch.segments) {
+    S.retakeIndex = g.retakeIndex ?? null;
     await untilT(t0, g.guideStart); if (!alive()) return;
     if (g.nod) {
       setStage('nod', 'うなずき', g.step); beep(1000, 200); S.rec.events.push(ev('sync_cue', { which: g.nod })); say(g.say);
@@ -795,12 +803,12 @@ function stopRec(msg) {
   }
   S.stage = 'manual'; S.rowLabel = S.label; S.step = -1;
   $('recStatus').classList.remove('on');
-  setPhase('live'); showNextRun();
+  setPhase('live'); showNextRun(); showRetake();
 }
 function meta() {
   const st = S.stream ? S.stream.getVideoTracks()[0].getSettings() : {};
   return {
-    app: 'cva-camera', version: VERSION, subject: S.last.subject ?? null, carriedOver: S.last.carriedOver ?? null, clock: S.last.clock ?? null, quality: S.last.quality ?? null, camera: S.cam === 'user' ? 'user (front)' : 'environment (rear)', createdAt: S.last.startedAt, stoppedAt: S.last.stoppedAt,
+    app: 'cva-camera', version: VERSION, subject: S.last.subject ?? null, carriedOver: S.last.carriedOver ?? null, retake: S.last.retake ?? null, clock: S.last.clock ?? null, quality: S.last.quality ?? null, camera: S.cam === 'user' ? 'user (front)' : 'environment (rear)', createdAt: S.last.startedAt, stoppedAt: S.last.stoppedAt,
     timeOrigin: performance.timeOrigin, userAgent: navigator.userAgent,
     video: { width: video.videoWidth, height: video.videoHeight, settings: st, mirrored: false },
     processing: { longSide: S.procLong, minArea: S.minArea }, protocol: S.last.protocol,
@@ -821,7 +829,7 @@ function save(name, blobOrText, type) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
 // ファイル名：P01_fixed1_cva_<時刻>（被験者の入力がない古い記録は cva-<時刻>）
-const fileId = () => { const t = S.last.startedAt.replace(/[:.]/g, '-'), sj = S.last.subject; return sj ? `${sj.id}_${sj.condition}${sj.run}_cva_${t}` : 'cva-' + t; };
+const fileId = () => { const t = S.last.startedAt.replace(/[:.]/g, '-'), sj = S.last.subject, r = S.last.retake ? `r${S.last.retake.k}` : ''; return sj ? `${sj.id}_${sj.condition}${sj.run}${r}_cva_${t}` : 'cva-' + t; };
 function toCSV(rows) { if (!rows.length) return ''; const k = Object.keys(rows[0]); return '﻿' + [k.join(','), ...rows.map(r => k.map(x => r[x]).join(','))].join('\n'); }
 
 // ---------------------------------------------------------------- 結線
@@ -909,6 +917,51 @@ async function carryToNextRun(cond, run, why = 'next_run') {
   return false;
 }
 $('nextRunBtn').onclick = () => carryToNextRun($('nextCond').value, +$('nextRunNo').value || 1);
+
+// ---------------------------------------------------------------- 部分の取り直し・追加の収録（0.8.0）
+// 終了画面に区間ごとの検出率（耳珠・C7 の両方が見えて CVA が求まったフレームの割合）。半分以上欠けた区間は赤くし、最初からチェックを入れる
+const RETAKE = { minRate: 0.5 };
+function segmentRates(last) {
+  const sch = last.protocol?.timetable; if (!sch) return null;
+  return sch.segments.filter(g => !g.nod).map(g => {
+    const rows = last.rows.filter(r => r.stage === 'hold' && r.step === g.step && (g.retakeIndex === undefined || r.retake_index === g.retakeIndex));
+    const v = rows.filter(r => r.valid).length; return { step: g.step, label: g.label, holdSec: g.holdSec, frames: rows.length, rate: rows.length ? v / rows.length : null, inserted: !!g.inserted };
+  });
+}
+function retakeKind() { return S.last?.protocol?.timetable?.kind ?? null; }
+function showRetake() {
+  const sr = S.last ? segmentRates(S.last) : null, kind = retakeKind();
+  $('retakePanel').hidden = !sr || !kind; if (!sr || !kind) return;
+  const pc = r => r === null ? '—' : `${Math.round(r * 100)}%`;
+  const all = PP.selectable(kind), rateOf = Object.fromEntries(sr.map(x => [x.step, x]));   // 取り直しの回では、その回に入っていた区間だけに率がある
+  $('retakeTable').innerHTML = all.map(x => { const r = rateOf[x.step], bad = r && r.rate !== null && r.rate < RETAKE.minRate;
+    return `<label class="rt-row${bad ? ' bad' : ''}"><input type="checkbox" value="${x.step}"${bad ? ' checked' : ''}><span class="rt-step">${String(x.step).padStart(2, '0')}</span><span class="rt-label">${x.label}</span><span class="rt-rate">${r ? pc(r.rate) : '—'}</span></label>`; }).join('');
+  $('retakeTable').querySelectorAll('input').forEach(c => c.onchange = syncRetakeSteps);
+  syncRetakeSteps();
+}
+function syncRetakeSteps() { $('retakeSteps').value = [...$('retakeTable').querySelectorAll('input:checked')].map(c => String(c.value).padStart(2, '0')).join(' '); previewRetake(); }
+function readRetakeSteps() { return ($('retakeSteps').value.match(/\d+/g) || []).map(Number); }
+function previewRetake() {
+  const kind = retakeKind(), steps = readRetakeSteps(); $('retakeBtn').disabled = true;
+  if (!kind || !steps.length) { $('retakePreview').textContent = '取り直す区間を選んでください（同じ区間を2回録るときは、下の欄に番号を2回書く）。'; return null; }
+  try {
+    const sch = PP.buildRetake(kind, steps), r = Math.round(sch.total);
+    $('retakePreview').innerHTML = `<b>${sch.retake.code}</b>：${sch.segments.map(g => g.nod ? 'うなずき' : `${g.label}(${g.holdSec})`).join(' → ')}　全${Math.floor(r / 60)}分${String(r % 60).padStart(2, '0')}秒`;
+    $('retakeBtn').disabled = false; return sch;
+  } catch (e) { $('retakePreview').textContent = e.message; return null; }
+}
+$('retakeSteps').oninput = previewRetake;
+$('retakeBtn').onclick = async () => {
+  const sch = previewRetake(); if (!sch) return;
+  const kind = retakeKind(), root = S.last.retake ? S.last.retake.of : { file: fileId(), startedAt: S.last.startedAt, condition: S.last.subject?.condition ?? null, run: S.last.subject?.run ?? null };
+  S.retake = { kind, sch, code: sch.retake.code, steps: sch.retake.steps, labels: sch.retake.labels, of: root };
+  // 条件・回番号は元の回のまま。マーカーなどは「次の回へ」と同じく、今の映像で確かめてから引き継ぐ
+  const ok = await carryToNextRun(root.condition ?? $('condition').value, root.run ?? (+$('runNo').value || 1), 'retake');
+  $('preset').value = kind; protocolNote();
+  $('retakeBig').hidden = false; $('retakeBigCode').textContent = sch.retake.code;
+  $('retakeBigList').textContent = `${sch.retake.labels.join('・')}（元の回 ${root.file}）。posture-lab の待機画面でこのコードを入力してください。`;
+  if (ok) setStatus(`取り直しの準備ができました：${sch.retake.code}。posture-lab でコードを入力して合図待ちにしてから、「記録スタート」を押してください。`);
+};
 
 // ---------------------------------------------------------------- 映像を上部に固定（0.8.0）
 // 設定を下にスクロールして映像が見えなくなったら、映像を画面の上部に小さく固定する。畳める（状態を覚える）

@@ -115,6 +115,7 @@
         <button data-label="読書">読書</button>
         <button data-label="自由">自由</button>
       </div>
+      <div id="retakeBig" class="retake-big" hidden><span>取り直しコード</span><strong id="retakeBigCode"></strong><small id="retakeBigList"></small></div>
       <p id="recStatus">未記録</p>
       <div id="qualityBox" class="quality" hidden></div>
     </section>
@@ -131,6 +132,14 @@
         <p class="note">マーカーの色・傾きの補正・被験者の情報（ID・L・眼鏡・メモ）を引き継ぎます。押すと、今の映像で3つのマーカーが見つかるかを3秒ほど確かめます（被験者はそのまま動かないでください）。見つからなければ、マーカーの指定からやり直します。</p>
         <div class="input-row"><label>次の条件<select id="nextCond"><option value="fixed">固定（スタンド）</option><option value="hand">手持ち</option><option value="practice">練習</option></select></label><label>次の回番号<input id="nextRunNo" type="number" min="1" max="20" value="2"></label><button id="nextRunBtn" class="primary">同じ設定で次の回へ</button></div>
         <p id="nextRunNote" class="note"></p>
+      </div>
+      <div id="retakePanel" class="retake" hidden>
+        <h3>選んだ区間だけ取り直す</h3>
+        <p class="note">区間ごとの検出率（耳珠・C7 の両方が見えたフレームの割合）。半分以上欠けた区間は赤く、チェックが入っています。ほかの区間も選べます。同じ区間を2回録るとき（追加の収録）や順番を変えるときは、下の欄の番号を直接書き換えてください。途中で止まった回は、止まった区間から最後までを選ぶと「続きから再開」になります。</p>
+        <div id="retakeTable" class="rt-table"></div>
+        <label>取り直す区間の番号（順番どおり、空白区切り）<input id="retakeSteps" type="text" inputmode="numeric" placeholder="例 11 13"></label>
+        <p id="retakePreview" class="note"></p>
+        <button id="retakeBtn" class="primary" disabled>選んだ区間だけ取り直す</button>
       </div>
       <p class="note">CSV：時刻（posture-labと同じUnix時刻[ms]）、各マーカーの座標、CVA、渡邉角、姿勢のラベル。JSON：CSVの内容に加え、色の設定・解像度・案内と同期のイベント。</p>
     </section>

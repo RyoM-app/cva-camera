@@ -14,6 +14,11 @@
 
 | `meta` | `carriedOver` | 「同じ設定で次の回へ」で始めた回だけ：`{carried, why, from: {file, startedAt, condition, run, savedJson}, check: {ok, reasons, rates, clash, ms}, checkedAt}`。`carried = false` はマーカーが見つからず指定し直した回。ふつうに始めた回は `null` |
 
+| `meta` | `retake` | 取り直しの回だけ：`{code, steps, labels, k, of: {file, startedAt, condition, run}, version}`。ふつうの回は `null` |
+| `meta.protocol.timetable` | `retake`・`segments[].retakeIndex`・`segments[].inserted` | 取り直しの回は短い進行表。`inserted` は姿勢の前に足した基準 |
+| `rows`（CSV の最後の列） | `retake_index` | 取り直しの回の中での区間の順番（0 がうなずき）。取り直し以外は空 |
+| `events` | `stage` の `retakeIndex` | 同じ |
+
 **区間の開始時刻が P-20261119 から変わった**（手持ちは基準の案内が5秒になったので、後ろの区間ほどずれる）。区間の時刻は、その記録の `timetable` から読むこと。
 
 ## 0.7.0 で増えたもの・変わったもの

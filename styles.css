@@ -48,3 +48,15 @@ label.check{display:flex;align-items:center;gap:8px;font-size:12px}label.check i
 .pin-toggle{position:fixed;top:calc(34vh - 40px);right:max(10px,calc(50% - 12.75vh + 6px));z-index:41;min-height:32px;padding:4px 10px;font-size:12px;background:#102c36d9;color:#fff;border-color:#4c6a73}
 .pin-toggle.folded{top:6px;right:10px}
 .pin-toggle[hidden]{display:none}
+
+/* 0.8.0：部分の取り直し */
+.retake{margin-top:14px;padding:14px;border:1px solid #e6d3b0;border-radius:12px;background:#fffaf0}
+.retake h3{font-size:15px;margin:0 0 4px}.retake input[type=text]{width:100%}
+.rt-table{display:grid;gap:4px;margin:8px 0}
+.rt-row{display:grid;grid-template-columns:28px 30px 1fr 52px;align-items:center;gap:6px;font-size:14px;color:#16323c;padding:4px 6px;border-radius:8px;background:#fff}
+.rt-row input{width:20px;height:20px;min-height:0}.rt-row.bad{background:#fde3dc;color:#9d2b14;font-weight:700}
+.rt-step{font-variant-numeric:tabular-nums;color:#61767d}.rt-rate{text-align:right;font-variant-numeric:tabular-nums}
+.retake-big{margin:10px 0;padding:12px 14px;border:2px solid #d5bb80;border-radius:12px;background:#fff7e3;text-align:center}
+.retake-big span{display:block;font-size:12px;color:#735715}.retake-big strong{display:block;font-size:clamp(34px,11vw,56px);letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.retake-big small{display:block;font-size:12px;color:#735715}
+.retake-big[hidden]{display:none}
