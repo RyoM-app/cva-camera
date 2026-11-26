@@ -12,6 +12,8 @@
 | `meta.protocol.timetable.sec` | `longGuide` | 5（長い文の区間の案内の秒数） |
 | `meta.protocol.guidance` | 値 | 新しい読み上げの文（区間名 `label` は変えていない） |
 
+| `meta` | `carriedOver` | 「同じ設定で次の回へ」で始めた回だけ：`{carried, why, from: {file, startedAt, condition, run, savedJson}, check: {ok, reasons, rates, clash, ms}, checkedAt}`。`carried = false` はマーカーが見つからず指定し直した回。ふつうに始めた回は `null` |
+
 **区間の開始時刻が P-20261119 から変わった**（手持ちは基準の案内が5秒になったので、後ろの区間ほどずれる）。区間の時刻は、その記録の `timetable` から読むこと。
 
 ## 0.7.0 で増えたもの・変わったもの

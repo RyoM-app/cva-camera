@@ -37,3 +37,14 @@ label.check{display:flex;align-items:center;gap:8px;font-size:12px}label.check i
 .quality.ng{background:#fff0e4;color:#8a3d12;border:2px solid #e28a4d}
 .quality ul{margin:6px 0;padding-left:20px}
 .quality.warn{background:#fff7e3;color:#735715;border:2px solid #d5bb80}
+
+/* 0.8.0：同じ設定で次の回へ */
+.next-run{margin-top:14px;padding:14px;border:1px solid #c7e6db;border-radius:12px;background:#f3faf7}
+.next-run h3{font-size:15px;margin:0 0 4px}.next-run .warn{color:#9d432c;font-weight:650}
+.next-run select{font:inherit;font-size:16px;min-height:44px;border:1px solid #c7d7dc;border-radius:8px;padding:8px}
+/* 0.8.0：スクロールしても映像が上部についてくる（畳める） */
+.preview.pinned{position:fixed;top:0;left:50%;transform:translateX(-50%);height:34vh;width:auto;max-height:none;aspect-ratio:3/4;z-index:40;border-radius:0 0 12px 12px;box-shadow:0 6px 18px #0004}
+.preview.pin-folded{display:none}
+.pin-toggle{position:fixed;top:calc(34vh - 40px);right:max(10px,calc(50% - 12.75vh + 6px));z-index:41;min-height:32px;padding:4px 10px;font-size:12px;background:#102c36d9;color:#fff;border-color:#4c6a73}
+.pin-toggle.folded{top:6px;right:10px}
+.pin-toggle[hidden]{display:none}

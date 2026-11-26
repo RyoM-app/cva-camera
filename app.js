@@ -4,6 +4,7 @@
 // 0.3.0：案内中・移行中のラベル、うなずきの自動検出、重力センサーによる傾き補正、外カメラ、映像の保存（任意）
 // 0.4.0：姿勢の間に基準を挟む、posture-labとの同時計測用の案内、色の判定を厳しく（マーカー自身の色の幅から決める）、大きさの急変を除外、色の重なりの警告
 // 0.5.0：本実験用。被験者・条件・回の入力とファイル名、「スタンド固定」の案内、猫背、時計の組、画面の消灯防止、終了時の品質判定
+// 0.8.0：「同じ設定で次の回へ」（マーカーを今の映像で確かめてから引き継ぐ）、スクロールしても映像が上部についてくる（畳める）
 // 0.8.0：進行表 P-20261127（読み上げの見直し、長い文の区間は案内5秒）、進行表の外の読み上げの見直し
 // 0.7.0：開始・終了の音（posture-lab がマイクで聞いて自動で始まる）
 // 0.7.0：本実験の手順（stand・dual）を進行表（protocol.js、posture-lab と同じファイル）で固定の長さに。基準は6秒、最後のうなずきの前に基準、うなずきの声かけ
@@ -332,7 +333,8 @@ function setPhase(p) {
   $('tapPanel').hidden = !frozen;
   $('snapBtn').disabled = !(p === 'live' || frozen);
   $('retakeBtn').disabled = !frozen;
-  $('recBtn').disabled = !(busy || (frozen && S.markers.tragus && S.markers.c7));
+  // 記録スタートは、写真でマーカーを指定した直後か、「同じ設定で次の回へ」で今の映像のマーカーを確かめた後（0.8.0）
+  $('recBtn').disabled = !(busy || ((frozen || (p === 'live' && S.carry?.carried)) && S.markers.tragus && S.markers.c7));
   $('recBtn').textContent = busy ? '記録停止' : '記録スタート';
   $('syncBtn').disabled = p !== 'recording';
   $('camSel').disabled = $('vidMode').disabled = busy;
@@ -354,9 +356,9 @@ function loop(now, meta) {
     const img = grab();
     if (img) {
       S.img = img;
-      const rec = S.phase === 'recording';
-      if (rec) track(); else for (const mk of Object.values(S.markers)) mk.pos = null;
-      const ang = rec ? angles() : { cva: null, wat: null };
+      const rec = S.phase === 'recording', ver = !!S.verify && S.phase === 'live';   // ver：次の回へ引き継ぐ前の確かめ（数秒だけ追跡する）
+      if (rec || ver) track(); else for (const mk of Object.values(S.markers)) mk.pos = null;
+      const ang = rec || ver ? angles() : { cva: null, wat: null };
       draw(ang); readouts(ang);
       const t = performance.now(); if (S.lastT) S.fps = 0.9 * S.fps + 0.1 * (1000 / (t - S.lastT)); S.lastT = t; S.frame++;
       if (rec) { record(t, meta, ang); watchNod(t, ang.cva); }
@@ -622,6 +624,7 @@ function startRec() {
     S.step = -1;
     if (auto) { S.stage = 'prep'; S.rowLabel = '準備'; } else { S.stage = 'manual'; S.rowLabel = S.label; }
     S.rec.subject = subj;
+    S.rec.carriedOver = S.carry ?? null; S.carry = null; $('nextRunPanel').hidden = true;
     S.rec.clock = { dateNowMs: Date.now(), perfNowMs: +performance.now().toFixed(3), timeOrigin: performance.timeOrigin, note: '記録開始時の Date.now() と performance.now() の組。2台の時計のずれを後で見積もるため' };
     S.rec.events.push(ev('record_start'));
     startVideo();
@@ -792,12 +795,12 @@ function stopRec(msg) {
   }
   S.stage = 'manual'; S.rowLabel = S.label; S.step = -1;
   $('recStatus').classList.remove('on');
-  setPhase('live');
+  setPhase('live'); showNextRun();
 }
 function meta() {
   const st = S.stream ? S.stream.getVideoTracks()[0].getSettings() : {};
   return {
-    app: 'cva-camera', version: VERSION, subject: S.last.subject ?? null, clock: S.last.clock ?? null, quality: S.last.quality ?? null, camera: S.cam === 'user' ? 'user (front)' : 'environment (rear)', createdAt: S.last.startedAt, stoppedAt: S.last.stoppedAt,
+    app: 'cva-camera', version: VERSION, subject: S.last.subject ?? null, carriedOver: S.last.carriedOver ?? null, clock: S.last.clock ?? null, quality: S.last.quality ?? null, camera: S.cam === 'user' ? 'user (front)' : 'environment (rear)', createdAt: S.last.startedAt, stoppedAt: S.last.stoppedAt,
     timeOrigin: performance.timeOrigin, userAgent: navigator.userAgent,
     video: { width: video.videoWidth, height: video.videoHeight, settings: st, mirrored: false },
     processing: { longSide: S.procLong, minArea: S.minArea }, protocol: S.last.protocol,
@@ -840,8 +843,8 @@ $('protocol').onchange = protocolNote; $('preset').onchange = protocolNote;
 $('condition').onchange = applyCondition; $('subjId').onchange = fillSubjectInfo;
 restoreSubject(); applyCondition();
 $('camSel').onchange = () => { if (S.running) { stopCamera(); start(); } };
-$('csvBtn').onclick = () => save(fileId() + '.csv', toCSV(S.last.rows), 'text/csv');
-$('jsonBtn').onclick = () => save(fileId() + '.json', JSON.stringify({ meta: meta(), events: S.last.events, rows: S.last.rows }), 'application/json');
+$('csvBtn').onclick = () => { save(fileId() + '.csv', toCSV(S.last.rows), 'text/csv'); S.last.savedCsv = true; showNextRun(); };
+$('jsonBtn').onclick = () => { save(fileId() + '.json', JSON.stringify({ meta: meta(), events: S.last.events, rows: S.last.rows }), 'application/json'); S.last.savedJson = true; showNextRun(); };
 $('videoBtn').onclick = () => { if (S.lastVideo) save(fileId() + '.' + S.lastVideo.ext, S.lastVideo.blob); };
 $('maskBtn').onclick = () => { S.showMask = !S.showMask; $('maskBtn').textContent = S.showMask ? '検出範囲の表示を消す' : '色の検出範囲を表示'; if (S.phase === 'frozen') redrawSnap(); };
 $('resetBtn').onclick = () => { S.markers = {}; updateClash(); S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); selectTarget('tragus'); if (S.phase === 'frozen') { setPhase('frozen'); redrawSnap(); } };
@@ -852,4 +855,80 @@ addEventListener('resize', () => { layout(); if (S.phase === 'frozen') redrawSna
 document.addEventListener('visibilitychange', () => { if (document.hidden && (S.phase === 'recording' || S.phase === 'countdown')) stopRec('画面が非表示になったため記録を停止しました。保存してください。'); });
 window.__cva = S;   // 動作確認用
 window.__cvaGrav = onGrav;
+// ---------------------------------------------------------------- 同じ設定で次の回へ（0.8.0）
+// 引き継ぐ：マーカーの色・傾きの補正・被験者の情報（ID・L・眼鏡・メモ）。変える：条件と回番号（自動で1つ進める）
+// 引き継ぐ前に、今の映像で数秒だけ追跡して、3つのマーカーが見つかるか・同じ色がほかに出ていないかを確かめる
+const VERIFY = { ms: 3000, minRate: 0.8 };
+function showNextRun() {
+  if (!S.last || S.phase === 'recording' || S.phase === 'countdown') return;
+  const sj = S.last.subject; $('nextRunPanel').hidden = false;
+  if (sj && !$('nextRunPanel').dataset.for?.includes(S.last.startedAt)) { $('nextCond').value = sj.condition || 'fixed'; $('nextRunNo').value = (sj.run || 0) + 1; $('nextRunPanel').dataset.for = S.last.startedAt; }
+  $('nextRunNote').textContent = S.last.savedJson ? `前の回（${fileId()}）は保存の操作をしました。` : '注意：前の回の全記録JSONをまだ保存していません。先に保存してください。';
+  $('nextRunNote').classList.toggle('warn', !S.last.savedJson);
+}
+// 今の映像で数秒追跡し、マーカーごとの検出率と、今の位置での色の重なりを返す
+function verifyMarkers(ms = VERIFY.ms) {
+  return new Promise(res => {
+    const set = Object.entries(S.markers);
+    if (!S.running || !S.markers.tragus || !S.markers.c7) { res({ ok: false, reasons: ['マーカーが設定されていません'], rates: {}, clash: {} }); return; }
+    for (const [, mk] of set) { mk.lost = 0; mk.found = 0; mk.frames = 0; mk.aRef = mk.snapArea; mk.prev = [mk.snapPos[0] * S.k, mk.snapPos[1] * S.k]; mk.rad = Math.sqrt(mk.snapArea * S.k * S.k / Math.PI); }
+    if (S.phase === 'frozen') setPhase('live');
+    S.verify = { t0: performance.now() };
+    setTimeout(() => {
+      S.verify = null;
+      const rates = {}, clash = {}, reasons = [];
+      for (const [n, mk] of set) {
+        rates[n] = mk.frames ? +(mk.found / mk.frames).toFixed(3) : 0;
+        clash[n] = S.img && mk.found ? +colorClash(S.img, mk.color, { x: mk.prev[0], y: mk.prev[1], area: (mk.aRef || mk.snapArea) * S.k * S.k }).toFixed(3) : null;
+        if (rates[n] < VERIFY.minRate) reasons.push(`${NAMES[n]}が見つかりません（${Math.round(rates[n] * 100)}%）`);
+        else if (clash[n] > QUALITY.maxColorClash) reasons.push(`${NAMES[n]}と同じ色が、肌・服・背景にも出ています（${Math.round(clash[n] * 100)}%）`);
+        mk.found = 0; mk.frames = 0; mk.lost = 0; mk.pos = null;
+      }
+      res({ ok: !reasons.length, reasons, rates, clash, ms });
+    }, ms);
+  });
+}
+async function carryToNextRun(cond, run, why = 'next_run') {
+  const from = { file: fileId(), startedAt: S.last.startedAt, condition: S.last.subject?.condition ?? null, run: S.last.subject?.run ?? null, savedJson: !!S.last.savedJson };
+  $('nextRunBtn').disabled = true; setStatus('今の映像でマーカーを確かめています（3秒）。そのまま動かないでください…');
+  const v = await verifyMarkers();
+  $('nextRunBtn').disabled = false;
+  $('condition').value = cond; $('runNo').value = run; applyCondition();
+  const rateText = Object.entries(v.rates).map(([n, r]) => `${NAMES[n]} ${Math.round(r * 100)}%`).join('・');
+  if (v.ok) {
+    S.carry = { carried: true, why, from, check: v, checkedAt: new Date().toISOString() };
+    $('nextRunPanel').hidden = true; setPhase('live');
+    setStatus(`マーカーを確かめました（${rateText}）。マーカーの色・傾きの補正・被験者の情報を引き継ぎました。次の回（${COND_NAMES[cond] || cond}・${run}回目）をそのまま始められます。`);
+    return true;
+  }
+  // 見つからない → 今までの指定の手順に戻る
+  S.carry = { carried: false, why, from, check: v, checkedAt: new Date().toISOString(), note: 'マーカーを指定し直した' };
+  S.markers = {}; updateClash(); selectTarget('tragus');
+  setStatus(`マーカーを指定し直してください：${v.reasons.join('、')}。写真を撮って、耳珠 → C7 → 肩峰 の順にタップしてください（被験者の情報と傾きの補正は引き継いでいます）。`, true);
+  document.getElementById('snapBtn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return false;
+}
+$('nextRunBtn').onclick = () => carryToNextRun($('nextCond').value, +$('nextRunNo').value || 1);
+
+// ---------------------------------------------------------------- 映像を上部に固定（0.8.0）
+// 設定を下にスクロールして映像が見えなくなったら、映像を画面の上部に小さく固定する。畳める（状態を覚える）
+function pinPreview(el, key, onChange) {
+  const holder = document.createElement('div'); holder.className = 'pin-holder'; el.parentNode.insertBefore(holder, el); holder.appendChild(el);
+  const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'pin-toggle'; btn.hidden = true; document.body.appendChild(btn);
+  let pinned = false, folded = false; try { folded = localStorage.getItem(key) === '1'; } catch (e) {}
+  const apply = () => {
+    el.classList.toggle('pinned', pinned && !folded); el.classList.toggle('pin-folded', pinned && folded);
+    btn.hidden = !pinned; btn.textContent = folded ? '▼ 映像を表示' : '▲ 映像を畳む'; btn.classList.toggle('folded', folded);
+    onChange && onChange();
+  };
+  const check = () => {
+    const r = holder.getBoundingClientRect(), want = r.bottom < 60 && !document.documentElement.classList.contains('recording');
+    if (want !== pinned) { if (want) holder.style.minHeight = holder.offsetHeight + 'px'; else holder.style.minHeight = ''; pinned = want; apply(); }
+  };
+  btn.onclick = () => { folded = !folded; try { localStorage.setItem(key, folded ? '1' : '0'); } catch (e) {} apply(); };
+  addEventListener('scroll', check, { passive: true }); addEventListener('resize', check);
+  check();
+}
+pinPreview($('preview'), 'cva-camera.previewFolded', () => { layout(); if (S.phase === 'frozen') redrawSnap(); });
+
 window.__cvaMeta = () => (S.last ? meta() : null);
