@@ -6,13 +6,14 @@
 // 0.5.0：本実験用。被験者・条件・回の入力とファイル名、「スタンド固定」の案内、猫背、時計の組、画面の消灯防止、終了時の品質判定
 // 0.8.0：部分の取り直し・追加の収録（区間ごとの検出率、選んだ区間だけの短い進行表、取り直しコード）
 // 0.8.0：「同じ設定で次の回へ」（マーカーを今の映像で確かめてから引き継ぐ）、スクロールしても映像が上部についてくる（畳める）
+// 0.9.0：進行表 P-20261208（手持ちに「腕を伸ばす」、手持ちの基準の文）、4つ目のマーカー phone（スマホの側面。任意。行に phone_x・phone_y・phone_area・phone_x_cm・phone_y_cm、meta.scale）
 // 0.8.0：進行表 P-20261127（読み上げの見直し、長い文の区間は案内5秒）、進行表の外の読み上げの見直し
 // 0.7.0：開始・終了の音（posture-lab がマイクで聞いて自動で始まる）
 // 0.7.0：本実験の手順（stand・dual）を進行表（protocol.js、posture-lab と同じファイル）で固定の長さに。基準は6秒、最後のうなずきの前に基準、うなずきの声かけ
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.8.0';
+const VERSION = '0.9.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -26,7 +27,8 @@ const $ = id => document.getElementById(id);
 const video = $('video'), snap = $('snap'), overlay = $('overlay'), octx = overlay.getContext('2d');
 const proc = document.createElement('canvas'), pctx = proc.getContext('2d', { willReadFrequently: true });
 const comp = document.createElement('canvas'), cctx = comp.getContext('2d');   // 映像の保存用（計測結果を重ねる）
-const NAMES = { tragus: '耳珠', c7: 'C7', acromion: '肩峰' };
+const NAMES = { tragus: '耳珠', c7: 'C7', acromion: '肩峰', phone: 'スマホ' };
+const OPTIONAL_MARKERS = ['phone'];   // 0.9.0：見失っても回の判定・引き継ぎを止めないマーカー（スマホは手で動くので、画面の外に出ることがある）
 // 案内の手順。姿勢と姿勢の間には必ず「基準」を挟む。各要素は [ラベル, 声かけ, 決めた秒数（省略時は「1姿勢の時間」）]
 const BACK = '頭を楽な位置に戻して、正面を見てください';   // basic（CVAカメラだけ）で使う
 // 0.6.0：声かけの版。基準の意味が「楽な姿勢」から「姿勢を正す」に変わったので、解析で区別するため meta.protocol に入れる
@@ -257,6 +259,14 @@ function track() {
   }
 }
 
+// C7 から見たスマホのマーカーの位置（画素）。画像の傾き roll を補正し、前（顔の向いている側）を＋x、上を＋y にする。純粋な関数
+function phoneFromC7(p, c, rollDeg, facing) { const t = -rollDeg * Math.PI / 180, x = p[0] - c[0], y = p[1] - c[1]; return [(x * Math.cos(t) - y * Math.sin(t)) * facing, -(x * Math.sin(t) + y * Math.cos(t))]; }
+// 物差し（cm/画素）：L ÷ マーカーを指定した写真での耳珠〜C7 の画素数。L が未入力なら null
+function markerScale(L) {
+  const T = S.markers.tragus?.snapPos, C = S.markers.c7?.snapPos; if (!T || !C) return null;
+  const px = Math.hypot(T[0] - C[0], T[1] - C[1]); if (!(L > 0) || !(px > 0)) return null;
+  return { cmPerPx: L / px, tragusC7Cm: L, tragusC7SnapshotPx: +px.toFixed(2), source: 'L ÷ マーカーを指定した写真での耳珠〜C7 の画素数（回の中では固定）' };
+}
 // ---------------------------------------------------------------- 角度（Python版と同じ定義）
 function rot(p, c) { const t = -S.roll * Math.PI / 180, x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * Math.cos(t) - y * Math.sin(t), c[1] + x * Math.sin(t) + y * Math.cos(t)]; }
 function angles() {
@@ -320,7 +330,7 @@ function readouts(ang) {
   $('cvaValue').textContent = ang.cva === null ? '—' : ang.cva.toFixed(1) + '°';
   $('watValue').textContent = ang.wat === null ? '—' : ang.wat.toFixed(1) + '°';
   const chip = (id, n) => { const mk = S.markers[n]; $(id).textContent = `${NAMES[n]}：${!mk ? '未設定' : mk.pos ? '検出' : (S.phase === 'recording' ? '見失い' : '設定済み')}`; };
-  chip('chipT', 'tragus'); chip('chipC', 'c7'); chip('chipA', 'acromion');
+  chip('chipT', 'tragus'); chip('chipC', 'c7'); chip('chipA', 'acromion'); chip('chipP', 'phone');
   $('chipFps').textContent = S.phase === 'frozen' ? '写真' : `${S.fps.toFixed(0)} fps`;
   $('chipTilt').textContent = S.devRoll === null ? '端末の傾き：センサーなし' : `端末の傾き：左右 ${S.devRoll.toFixed(1)}°・前後 ${S.devPitch.toFixed(1)}°`;
   $('chipTilt').classList.toggle('warn', S.devRoll !== null && (Math.abs(S.devRoll) > 5 || Math.abs(S.devPitch) > 10));
@@ -382,6 +392,11 @@ function record(t, meta, ang) {
   row.device_roll_deg = S.devRoll === null ? '' : +S.devRoll.toFixed(2); row.device_pitch_deg = S.devPitch === null ? '' : +S.devPitch.toFixed(2);
   row.wall_ms = wallMs(t);   // 0.5.1：最後の列に追加（既存の列の位置は変えない）
   row.retake_index = S.rec.retake && S.retakeIndex !== null && S.retakeIndex !== undefined ? S.retakeIndex : '';   // 0.8.0：取り直しの回の中での区間の順番（取り直し以外は空）
+  // 0.9.0：スマホのマーカー（最後の列に追加）。見失い・未設定は空。cm は、その行の C7 を原点に、前が＋・上が＋（画像の傾きを補正）。物差しは meta.scale（写真での耳珠〜C7 の画素数と L から。回の中では固定）
+  const ph = S.markers.phone, c7 = S.markers.c7, sc = S.rec.scale;
+  row.phone_x = ph && ph.pos ? +ph.pos[0].toFixed(2) : ''; row.phone_y = ph && ph.pos ? +ph.pos[1].toFixed(2) : ''; row.phone_area = ph && ph.pos ? Math.round(ph.area) : '';
+  if (ph && ph.pos && c7 && c7.pos && sc) { const [dx, dy] = phoneFromC7(ph.pos, c7.pos, S.roll, S.facing); row.phone_x_cm = +(dx * sc.cmPerPx).toFixed(2); row.phone_y_cm = +(dy * sc.cmPerPx).toFixed(2); }
+  else { row.phone_x_cm = ''; row.phone_y_cm = ''; }
   S.rec.rows.push(row);
   if (S.rec.rows.length % 15 === 0) $('recStatus').textContent = `記録中：${S.rec.rows.length}行（${((t - S.rec.t0) / 1000).toFixed(0)}秒）・${S.rowLabel}`;
 }
@@ -529,8 +544,8 @@ function onTap(ev) {
   updateClash();
   if (S.markers.tragus && S.markers.c7) S.facing = S.markers.tragus.prev[0] > S.markers.c7.prev[0] ? 1 : -1;
   const done = NAMES[S.target];
-  const order = ['tragus', 'c7', 'acromion'], i = order.indexOf(S.target);
-  if (i >= 0 && i < 2) selectTarget(order[i + 1]); else hint();
+  const order = ['tragus', 'c7', 'acromion', 'phone'], i = order.indexOf(S.target);
+  if (i >= 0 && i < order.length - 1) selectTarget(order[i + 1]); else hint();
   setPhase('frozen'); redrawSnap();
   if (!(S.markers.tragus && S.markers.c7)) setStatus(`${done}を設定しました（色相 ${color.h.toFixed(0)}°、彩度 ${(color.s * 100).toFixed(0)}%）。`, clash > 0.3);
 }
@@ -601,7 +616,7 @@ function judgeQuality(last) {
     else if (nods < QUALITY.nodsRequired) { const miss = ['start', 'end'].filter(w => !last.events.some(e => e.type === 'nod_detected' && e.which === w)).map(w => w === 'start' ? '最初' : '最後'); warnings.push(`うなずきの検出が ${nods}/${QUALITY.nodsRequired}（${miss.join('・')}を検出できませんでした。もう一方で時刻を合わせられます）`); }
     if (!last.events.some(e => e.type === 'sync_cue' && e.which === 'end')) reasons.push('案内が最後まで進んでいません（途中で停止しました）');
   }
-  for (const [n, d] of Object.entries(last.detection)) if (d.colorClash > QUALITY.maxColorClash) reasons.push(`${NAMES[n]}の色が肌・服・背景にもあります（マーカーの${Math.round(d.colorClash * 100)}%）`);
+  for (const [n, d] of Object.entries(last.detection)) if (d.colorClash > QUALITY.maxColorClash) (OPTIONAL_MARKERS.includes(n) ? warnings : reasons).push(`${NAMES[n]}の色が肌・服・背景にもあります（マーカーの${Math.round(d.colorClash * 100)}%）`);
   return { ok: !reasons.length, verdict: reasons.length ? 'やり直し推奨' : warnings.length ? '注意' : 'OK', reasons, warnings, detectionRates: rates, nodsDetected: nods, rules: QUALITY };
 }
 function showQuality(q) {
@@ -623,6 +638,7 @@ function startRec() {
     const preset = $('preset').value, rt = auto && S.retake && S.retake.kind === preset ? S.retake : null, sched = auto ? (rt ? rt.sch : TIMETABLE[preset] ?? null) : null; PROTOCOL = PRESETS[preset].map(x => x[0]); SAYS = PRESETS[preset].map(x => x[1]); SECS = PRESETS[preset].map(x => x[2] ?? null);
     S.rec = { rows: [], events: [], t0: performance.now(), startedAt: new Date().toISOString(), protocol: auto ? { preset, steps: PROTOCOL, guidance: SAYS, guidanceVersion: preset === 'basic' ? null : GUIDANCE_VERSION, fixedSec: SECS, durationSec: DURATION_SEC, baseFeedback: preset === 'basic' || !$('quickBase').checked ? null : BASE_FB, holdMs: hold, transitionMs: trans, nod: NOD, quickBaseline: $('quickBase').checked && !sched ? { minMs: 5000, windowMs: 3000, rangeDeg: 2 } : null, protocolVersion: sched ? sched.protocolVersion : null, timetable: sched } : null };
     if (sched) { S.rec.protocol.holdMs = S.rec.protocol.transitionMs = null; S.rec.protocol.baseFeedback = BASE_FB; }
+    S.rec.scale = markerScale(subj.tragusC7Cm);   // 0.9.0：phone_x_cm・phone_y_cm の物差し
     S.step = -1;
     if (auto) { S.stage = 'prep'; S.rowLabel = '準備'; } else { S.stage = 'manual'; S.rowLabel = S.label; }
     S.rec.subject = subj;
@@ -818,8 +834,9 @@ function meta() {
     recordedVideo: S.lastVideo ? { mode: S.lastVideo.mode, mime: S.lastVideo.mime, startEpochMs: S.lastVideo.startEpoch, bytes: S.lastVideo.bytes } : null,
     markers: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, { color: m.color, snapshotPosition: m.snapPos, snapshotArea: m.snapArea, colorClash: m.clash }])),
     detection: S.last.detection,
+    scale: S.last.scale ?? null,
     columns: { label: '自動：準備・うなずき・案内中・移行中・各姿勢／手動：押したラベル', target_label: 'その区間で目標にしている姿勢', stage: 'prep | nod | guide | transition | hold | manual', step: '姿勢の番号（0から。基準は何度も出てくるので step で区別する）' },
-    units: { epoch_ms: 'Unix時刻[ms] = performance.timeOrigin + perf_ms（posture-lab の meta.timeOrigin + t と同じ基準）', wall_ms: 'Unix時刻[ms] = clock.dateNowMs + (perf_ms − clock.perfNowMs)。端末のスリープで performance.now が止まっても、記録開始時の Date.now に合う。解析ではこちらを使う', coords: '映像の画素（左上が原点、左右反転なし）', angles: '度' },
+    units: { epoch_ms: 'Unix時刻[ms] = performance.timeOrigin + perf_ms（posture-lab の meta.timeOrigin + t と同じ基準）', wall_ms: 'Unix時刻[ms] = clock.dateNowMs + (perf_ms − clock.perfNowMs)。端末のスリープで performance.now が止まっても、記録開始時の Date.now に合う。解析ではこちらを使う', coords: '映像の画素（左上が原点、左右反転なし）', phone_cm: 'phone_x_cm・phone_y_cm：その行の C7 を原点に、前が＋・上が＋（画像の傾きを補正）。cm = 画素 × scale.cmPerPx', angles: '度' },
     definitions: { cva: 'C7を通る水平線と C7→耳珠 のなす角（画像の傾きを補正）', watanabe: '肩峰→耳珠 と鉛直線のなす角（前傾が正）' },
   };
 }
@@ -888,7 +905,8 @@ function verifyMarkers(ms = VERIFY.ms) {
       for (const [n, mk] of set) {
         rates[n] = mk.frames ? +(mk.found / mk.frames).toFixed(3) : 0;
         clash[n] = S.img && mk.found ? +colorClash(S.img, mk.color, { x: mk.prev[0], y: mk.prev[1], area: (mk.aRef || mk.snapArea) * S.k * S.k }).toFixed(3) : null;
-        if (rates[n] < VERIFY.minRate) reasons.push(`${NAMES[n]}が見つかりません（${Math.round(rates[n] * 100)}%）`);
+        if (OPTIONAL_MARKERS.includes(n)) { /* スマホは見つからなくても引き継ぐ（記録中に見えたところから追跡する） */ }
+        else if (rates[n] < VERIFY.minRate) reasons.push(`${NAMES[n]}が見つかりません（${Math.round(rates[n] * 100)}%）`);
         else if (clash[n] > QUALITY.maxColorClash) reasons.push(`${NAMES[n]}と同じ色が、肌・服・背景にも出ています（${Math.round(clash[n] * 100)}%）`);
         mk.found = 0; mk.frames = 0; mk.lost = 0; mk.pos = null;
       }
@@ -912,7 +930,7 @@ async function carryToNextRun(cond, run, why = 'next_run') {
   // 見つからない → 今までの指定の手順に戻る
   S.carry = { carried: false, why, from, check: v, checkedAt: new Date().toISOString(), note: 'マーカーを指定し直した' };
   S.markers = {}; updateClash(); selectTarget('tragus');
-  setStatus(`マーカーを指定し直してください：${v.reasons.join('、')}。写真を撮って、耳珠 → C7 → 肩峰 の順にタップしてください（被験者の情報と傾きの補正は引き継いでいます）。`, true);
+  setStatus(`マーカーを指定し直してください：${v.reasons.join('、')}。写真を撮って、耳珠 → C7 → 肩峰 → スマホ の順にタップしてください（被験者の情報と傾きの補正は引き継いでいます）。`, true);
   document.getElementById('snapBtn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   return false;
 }

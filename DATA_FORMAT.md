@@ -1,7 +1,24 @@
-# CVAカメラの記録の形式（0.8.0）
+# CVAカメラの記録の形式（0.9.0）
 
 対象：CVAカメラ 0.6.0（2026-11-15）。旧形式は 0.5.1、0.5.0（dual_test3）と 0.4.1（dual_test1・2）。
 **旧形式の列・キーは1つも消していません。** CSV の列（`rows`）は 0.4.1 と同じ並びで、0.5.1 で最後に `wall_ms` が1列増えました。0.6.0 では列は増えていません（`label` の値と `meta`・`events` のキーが増えただけ）。
+
+## 0.9.0 で増えたもの・変わったもの
+
+列・キーは消していない。`rows` の列は最後に5つ増えた。
+
+| どこ | キー | 中身 |
+|---|---|---|
+| `meta.protocol.protocolVersion` | 値 | `"P-20261208"`。手持ち（dual）は、最初の基準のあとに「腕を伸ばす」（6秒）と基準（6秒）が入り、**`step` が 01 以降で2つずつずれた**（0 基準、1 腕を伸ばす、2 基準、3 自然、…、20 基準）。固定（stand）は P-20261127 と同じ |
+| `rows` | `label` の値 | `腕を伸ばす` が増えた |
+| `rows` | `phone_x`、`phone_y` | スマホのマーカーの中心（映像の画素。ほかのマーカーと同じ座標）。見失い・未設定は空 |
+| `rows` | `phone_area` | スマホのマーカーの面積（画素） |
+| `rows` | `phone_x_cm`、`phone_y_cm` | その行の C7 を原点にしたスマホのマーカーの位置（cm）。x は前（顔の向いている側）が＋、y は上が＋。画像の傾き（`meta.roll.deg`）を補正してある。スマホか C7 を見失った行、L が未入力の回は空 |
+| `meta.scale` | `cmPerPx`、`tragusC7Cm`、`tragusC7SnapshotPx`、`source` | cm の物差し。`cmPerPx = L ÷ マーカーを指定した写真での耳珠〜C7 の画素数`。回の中では固定。L が未入力なら `null` |
+| `meta.markers.phone`、`meta.detection.phone` | ほかのマーカーと同じ | スマホのマーカーを指定した回だけ入る |
+| `meta.quality` | `warnings` | スマホのマーカーの色の重なりは、やり直しの理由ではなく注意に入る。スマホの検出率は判定に使わない |
+
+cm を画素から計算し直すとき：`dx = phone_x − c7_x`、`dy = phone_y − c7_y`、`t = −roll`（ラジアン）として、`x_cm = (dx cos t − dy sin t) × facing × cmPerPx`、`y_cm = −(dx sin t + dy cos t) × cmPerPx`（`facing` は `meta.facing` が `right` なら 1、`left` なら −1）。
 
 ## 0.8.0 で増えたもの・変わったもの
 
