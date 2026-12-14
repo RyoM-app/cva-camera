@@ -13,7 +13,7 @@
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.9.0';
+const VERSION = '0.10.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -262,10 +262,15 @@ function track() {
 // C7 から見たスマホのマーカーの位置（画素）。画像の傾き roll を補正し、前（顔の向いている側）を＋x、上を＋y にする。純粋な関数
 function phoneFromC7(p, c, rollDeg, facing) { const t = -rollDeg * Math.PI / 180, x = p[0] - c[0], y = p[1] - c[1]; return [(x * Math.cos(t) - y * Math.sin(t)) * facing, -(x * Math.sin(t) + y * Math.cos(t))]; }
 // 物差し（cm/画素）：L ÷ マーカーを指定した写真での耳珠〜C7 の画素数。L が未入力なら null
+// 0.10.0：物差しの写真があれば、その 2 点から cm/画素を出し、横から見た耳珠〜C7（L_sag）も求める。なければ今までどおりメジャーの L から
 function markerScale(L) {
   const T = S.markers.tragus?.snapPos, C = S.markers.c7?.snapPos; if (!T || !C) return null;
-  const px = Math.hypot(T[0] - C[0], T[1] - C[1]); if (!(L > 0) || !(px > 0)) return null;
-  return { cmPerPx: L / px, tragusC7Cm: L, tragusC7SnapshotPx: +px.toFixed(2), source: 'L ÷ マーカーを指定した写真での耳珠〜C7 の画素数（回の中では固定）' };
+  const px = Math.hypot(T[0] - C[0], T[1] - C[1]); if (!(px > 0)) return null;
+  const R = S.ruler && S.ruler.p2 ? S.ruler : null, tape = L > 0 ? L : null;
+  if (R) { const cmPerPx = R.cm / R.px, sag = px * cmPerPx;
+    return { cmPerPx, source: 'ruler', ruler: { p1: R.p1, p2: R.p2, px: +R.px.toFixed(2), cm: R.cm, takenAt: R.takenAt, carried: !!R.carried }, tragusC7SnapshotPx: +px.toFixed(2), tragusC7SagCm: +sag.toFixed(2), tragusC7TapeCm: tape, tragusC7Cm: tape, tapeRatio: tape ? +(sag / tape).toFixed(3) : null, note: 'cmPerPx = 物差しの写真の 2 点の間隔(cm) ÷ 2 点の画素数。tragusC7SagCm = 写真での耳珠〜C7 の画素数 × cmPerPx' }; }
+  if (!tape) return null;
+  return { cmPerPx: tape / px, source: 'tape', ruler: null, tragusC7SnapshotPx: +px.toFixed(2), tragusC7SagCm: null, tragusC7TapeCm: tape, tragusC7Cm: tape, note: 'L（メジャー）÷ マーカーを指定した写真での耳珠〜C7 の画素数（回の中では固定）' };
 }
 // ---------------------------------------------------------------- 角度（Python版と同じ定義）
 function rot(p, c) { const t = -S.roll * Math.PI / 180, x = p[0] - c[0], y = p[1] - c[1]; return [c[0] + x * Math.cos(t) - y * Math.sin(t), c[1] + x * Math.sin(t) + y * Math.cos(t)]; }
@@ -398,6 +403,7 @@ function record(t, meta, ang) {
   if (ph && ph.pos && c7 && c7.pos && sc) { const [dx, dy] = phoneFromC7(ph.pos, c7.pos, S.roll, S.facing); row.phone_x_cm = +(dx * sc.cmPerPx).toFixed(2); row.phone_y_cm = +(dy * sc.cmPerPx).toFixed(2); }
   else { row.phone_x_cm = ''; row.phone_y_cm = ''; }
   S.rec.rows.push(row);
+  if (t - VAULT.lastAt >= VAULT.everyMs) vaultAppend();
   if (S.rec.rows.length % 15 === 0) $('recStatus').textContent = `記録中：${S.rec.rows.length}行（${((t - S.rec.t0) / 1000).toFixed(0)}秒）・${S.rowLabel}`;
 }
 
@@ -555,7 +561,7 @@ function updateClash() {
   $('clashInfo').hidden = !bad.length;
   $('clashInfo').textContent = bad.length ? `注意：${bad.map(([n, m]) => `${NAMES[n]}の色が、肌・服・背景にもあります（マーカーの${Math.round(m.clash * 100)}%）`).join('、')}。追跡が外れやすいので、別の色のマーカーに替えるか、色相の許容幅を狭めてください。紫の範囲で確認できます。` : '';
 }
-function redrawSnap() { S.img = S.snapImg; const ang = angles(); draw(ang); readouts(ang); if (ang.cva !== null) setStatus(`写真でのCVA：${ang.cva.toFixed(1)}°（${rollText()}）。問題なければ「記録スタート」を押してください。`); }
+function redrawSnap() { S.img = S.snapImg; const ang = angles(); draw(ang); readouts(ang); showLsag(); if (ang.cva !== null) setStatus(`写真でのCVA：${ang.cva.toFixed(1)}°（${rollText()}）。問題なければ「記録スタート」を押してください。`); }
 function selectTarget(t) { S.target = t; document.querySelectorAll('[data-target]').forEach(b => b.classList.toggle('sel', b.dataset.target === t)); hint(); }
 function hint() { $('tapHint').textContent = S.target === 'level' ? '水色の点線（センサーの水平）がずれているときだけ使います。壁の水平なテープなど、本当に水平な線の上を2点タップしてください。' : `${NAMES[S.target]}のマーカーをタップしてください。`; }
 
@@ -628,6 +634,9 @@ function showQuality(q) {
 function startRec() {
   const subj = subjectForm(), bad = checkSubject(subj);
   if (bad) { setStatus(bad, true); return; }
+  // 0.10.0：保存していない回が残っていれば確かめる（押せば始められる。実験は止めない）
+  const unsaved = VAULT.list.filter(x => !x.savedJson);
+  if (unsaved.length && confirm(`保存していない回が ${unsaved.length} 件あります。保存してから始めますか？\n（OK：保存してから始める／キャンセル：このまま始める）`)) unsaved.forEach((x, i) => setTimeout(() => saveFromVault(x.id, 'json'), i * 800));
   rememberSubject(subj); keepAwake();
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}   // 開始の音のため、押した時点で音を使えるようにする
   for (const mk of Object.values(S.markers)) { mk.lost = 0; mk.found = 0; mk.frames = 0; mk.aRef = mk.snapArea; mk.prev = [mk.snapPos[0] * S.k, mk.snapPos[1] * S.k]; }
@@ -639,6 +648,7 @@ function startRec() {
     S.rec = { rows: [], events: [], t0: performance.now(), startedAt: new Date().toISOString(), protocol: auto ? { preset, steps: PROTOCOL, guidance: SAYS, guidanceVersion: preset === 'basic' ? null : GUIDANCE_VERSION, fixedSec: SECS, durationSec: DURATION_SEC, baseFeedback: preset === 'basic' || !$('quickBase').checked ? null : BASE_FB, holdMs: hold, transitionMs: trans, nod: NOD, quickBaseline: $('quickBase').checked && !sched ? { minMs: 5000, windowMs: 3000, rangeDeg: 2 } : null, protocolVersion: sched ? sched.protocolVersion : null, timetable: sched } : null };
     if (sched) { S.rec.protocol.holdMs = S.rec.protocol.transitionMs = null; S.rec.protocol.baseFeedback = BASE_FB; }
     S.rec.scale = markerScale(subj.tragusC7Cm);   // 0.9.0：phone_x_cm・phone_y_cm の物差し
+    if (S.ruler) S.ruler.carried = true;   // 0.10.0：次の回からは「引き継ぎ」
     S.step = -1;
     if (auto) { S.stage = 'prep'; S.rowLabel = '準備'; } else { S.stage = 'manual'; S.rowLabel = S.label; }
     S.rec.subject = subj;
@@ -650,6 +660,7 @@ function startRec() {
     } else $('retakeBig').hidden = true;
     S.rec.clock = { dateNowMs: Date.now(), perfNowMs: +performance.now().toFixed(3), timeOrigin: performance.timeOrigin, note: '記録開始時の Date.now() と performance.now() の組。2台の時計のずれを後で見積もるため' };
     S.rec.events.push(ev('record_start'));
+    vaultBegin();   // 0.10.0：記録中も端末の中（IndexedDB）に書き足す
     startVideo();
     setPhase('recording'); $('recStatus').classList.add('on'); $('recStatus').textContent = '記録中…';
     if (sched) runTimetable(sched); else if (auto) runProtocol(hold, trans);
@@ -816,6 +827,7 @@ function stopRec(msg) {
     $('recStatus').textContent = `${msg || '記録を停止しました。'}（${S.last.rows.length}行、CVAが求まった割合 ${(v / Math.max(1, S.last.rows.length) * 100).toFixed(0)}%、検出：${det}${S.last.protocol ? `、うなずき検出 ${nods}/2` : ''}）`;
     S.last.quality = judgeQuality(S.last); showQuality(S.last.quality);
     say('記録を終了しました'); beep(520, 300);
+    vaultFinish(S.last).then(() => autoSave(S.last));   // 0.10.0：保管庫に入れてから、自動で JSON と CSV を保存
   }
   S.stage = 'manual'; S.rowLabel = S.label; S.step = -1;
   $('recStatus').classList.remove('on');
@@ -865,11 +877,11 @@ function protocolNote() {
   $('protocolNote').textContent = `自動：うなずき → ${steps.join(' → ')} → うなずき（姿勢と基準で${steps.length}区間）。姿勢の間には必ず基準が入ります。うなずきを検出したら次へ進み、最後のうなずきを検出したら終わります。`;
 }
 $('protocol').onchange = protocolNote; $('preset').onchange = protocolNote;
-$('condition').onchange = applyCondition; $('subjId').onchange = fillSubjectInfo;
+$('condition').onchange = applyCondition; $('subjId').onchange = () => { fillSubjectInfo(); if (S.ruler && S.ruler.subjectId !== $('subjId').value.trim().toUpperCase()) clearRuler('被験者IDが変わったので、物差しの写真を消しました。撮り直してください。'); };
 restoreSubject(); applyCondition();
 $('camSel').onchange = () => { if (S.running) { stopCamera(); start(); } };
-$('csvBtn').onclick = () => { save(fileId() + '.csv', toCSV(S.last.rows), 'text/csv'); S.last.savedCsv = true; showNextRun(); };
-$('jsonBtn').onclick = () => { save(fileId() + '.json', JSON.stringify({ meta: meta(), events: S.last.events, rows: S.last.rows }), 'application/json'); S.last.savedJson = true; showNextRun(); };
+$('csvBtn').onclick = () => { if (S.last?.vaultId) saveFromVault(S.last.vaultId, 'csv'); else { save(fileId() + '.csv', toCSV(S.last.rows), 'text/csv'); S.last.savedCsv = true; showNextRun(); } };
+$('jsonBtn').onclick = () => { if (S.last?.vaultId) saveFromVault(S.last.vaultId, 'json'); else { save(fileId() + '.json', JSON.stringify({ meta: meta(), events: S.last.events, rows: S.last.rows }), 'application/json'); S.last.savedJson = true; showNextRun(); } };
 $('videoBtn').onclick = () => { if (S.lastVideo) save(fileId() + '.' + S.lastVideo.ext, S.lastVideo.blob); };
 $('maskBtn').onclick = () => { S.showMask = !S.showMask; $('maskBtn').textContent = S.showMask ? '検出範囲の表示を消す' : '色の検出範囲を表示'; if (S.phase === 'frozen') redrawSnap(); };
 $('resetBtn').onclick = () => { S.markers = {}; updateClash(); S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); selectTarget('tragus'); if (S.phase === 'frozen') { setPhase('frozen'); redrawSnap(); } };
@@ -1003,3 +1015,161 @@ function pinPreview(el, key, onChange) {
 pinPreview($('preview'), 'cva-camera.previewFolded', () => { layout(); if (S.phase === 'frozen') redrawSnap(); });
 
 window.__cvaMeta = () => (S.last ? meta() : null);
+
+// ---------------------------------------------------------------- 0.10.0：記録の保管（IndexedDB）と自動保存
+// 記録中は 5 秒ごとに行・イベントを書き足す（chunks）。回が終わったら全体を保管庫（archives）に入れ、chunks は空にする。
+// ページが閉じた・落ちたなどで chunks が残っていれば、次に開いたときに保管庫へ移す（recovered）。保管庫は直近 VAULT.keep 件を残す（保存していない回は消さない）。
+const wait = ms => new Promise(r => setTimeout(r, ms));   // stopRec が消す S.timers を使わない
+const VAULT = { name: 'cva-camera-vault', everyMs: 5000, keep: 30, lastAt: 0, saved: { rows: 0, events: 0 }, chunk: 1, busy: null, list: [], db: null };
+function vdb() {
+  return VAULT.db ??= new Promise((res, rej) => {
+    const r = indexedDB.open(VAULT.name, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore('chunks', { keyPath: 'id' }); r.result.createObjectStore('archives', { keyPath: 'id' }); };
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }).catch(e => { VAULT.db = null; throw e; });
+}
+function vtx(store, mode, fn) {
+  return vdb().then(d => new Promise((res, rej) => { const tx = d.transaction(store, mode), st = tx.objectStore(store); const out = fn(st); tx.oncomplete = () => res(out?.result ?? out); tx.onerror = tx.onabort = () => rej(tx.error); }));
+}
+function recHead(r) {   // 保管庫の一覧に出す情報
+  const sj = r.subject || {}, rows = r.rows || [], t0 = rows[0]?.perf_ms, t1 = rows[rows.length - 1]?.perf_ms;
+  return { subjectId: sj.id || '', condition: sj.condition || '', run: sj.run ?? null, startedAt: r.startedAt, durationSec: t0 != null && t1 != null ? Math.round((t1 - t0) / 1000) : 0, preset: r.protocol?.preset ?? null };
+}
+function vaultBegin() {
+  VAULT.saved = { rows: 0, events: 0 }; VAULT.chunk = 1; VAULT.lastAt = performance.now();
+  const r = S.rec, head = { subject: r.subject, startedAt: r.startedAt, protocol: r.protocol, scale: r.scale, clock: r.clock, retake: r.retake ?? null, carriedOver: r.carriedOver ?? null };
+  VAULT.busy = vtx('chunks', 'readwrite', st => { st.clear(); st.put({ id: 0, head, metaAtStart: safeMeta(r) }); }).catch(() => setStatus('端末内への書き込みができません（記録は続けます）。終わったら必ず保存してください。', true));
+}
+function safeMeta(r) { const keep = S.last; try { S.last = r; return meta(); } catch (e) { return null; } finally { S.last = keep; } }
+function vaultAppend() {
+  const r = S.rec; if (!r || VAULT.pending) return; VAULT.lastAt = performance.now();
+  const c = { id: VAULT.chunk, rows: r.rows.slice(VAULT.saved.rows), events: r.events.slice(VAULT.saved.events) }, n = { rows: r.rows.length, events: r.events.length };
+  VAULT.pending = true;
+  Promise.resolve(VAULT.busy).then(() => vtx('chunks', 'readwrite', st => st.put(c))).then(() => { VAULT.saved = n; VAULT.chunk++; }).catch(() => {}).finally(() => { VAULT.pending = false; });
+}
+async function vaultFinish(r, recovered = false) {
+  try {
+    await VAULT.busy;
+    const keep = S.last; S.last = r; const m = recovered ? r.meta : meta(); const id = recovered ? r.id : fileId(); S.last = keep;
+    const item = { id, ...recHead(r), recovered, savedJson: false, savedCsv: false, archivedAt: new Date().toISOString(), record: { meta: m, events: r.events, rows: r.rows } };
+    await vtx('archives', 'readwrite', st => st.put(item));
+    await vtx('chunks', 'readwrite', st => st.clear());
+    r.vaultId = id; await vaultPrune(); await vaultRefresh();
+    return id;
+  } catch (e) { setStatus('端末内の保管庫に入れられませんでした。すぐに JSON と CSV を保存してください。', true); showUnsavedBig(r); return null; }
+}
+async function vaultPrune() {
+  const all = (await vtx('archives', 'readonly', st => st.getAll())).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  const drop = all.slice(VAULT.keep).filter(x => x.savedJson);
+  if (drop.length) await vtx('archives', 'readwrite', st => drop.forEach(x => st.delete(x.id)));
+}
+async function vaultRefresh() {
+  try { VAULT.list = (await vtx('archives', 'readonly', st => st.getAll())).map(({ record, ...h }) => h).sort((a, b) => b.startedAt.localeCompare(a.startedAt)); } catch (e) { VAULT.list = []; }
+  renderVault();
+}
+async function saveFromVault(id, kind) {
+  const item = await vtx('archives', 'readonly', st => st.get(id)); if (!item) return false;
+  const rec = item.record;
+  if (kind === 'json') save(id + '.json', JSON.stringify(rec), 'application/json');
+  else save(id + '.csv', toCSV(rec.rows), 'text/csv');
+  item[kind === 'json' ? 'savedJson' : 'savedCsv'] = true; item[kind + 'SavedAt'] = new Date().toISOString();
+  await vtx('archives', 'readwrite', st => st.put(item));
+  if (S.last && S.last.vaultId === id) { S.last[kind === 'json' ? 'savedJson' : 'savedCsv'] = true; showNextRun(); }
+  await vaultRefresh(); return true;
+}
+// 回が終わったら、押さなくても JSON と CSV のダウンロードを始める。失敗したら画面いっぱいに知らせる
+async function autoSave(r) {
+  if (!r?.vaultId) return;
+  try { await saveFromVault(r.vaultId, 'json'); await wait(900); await saveFromVault(r.vaultId, 'csv'); $('autoSaveNote').hidden = false; $('autoSaveNote').textContent = `自動で保存しました（${r.vaultId}）。ファイルが保存されたかは、端末のダウンロードの一覧で確かめてください。`; }
+  catch (e) { showUnsavedBig(r); }
+}
+function showUnsavedBig(r) { $('unsavedBig').hidden = false; $('unsavedBig').dataset.id = r?.vaultId || ''; }
+function renderVault() {
+  const box = $('vaultList'); if (!box) return; box.replaceChildren();
+  if (!VAULT.list.length) { box.textContent = '端末に残っている記録はありません。'; return; }
+  const t = document.createElement('table'); t.innerHTML = '<tr><th>被験者</th><th>条件</th><th>開始</th><th>長さ</th><th>保存</th><th></th></tr>';
+  for (const x of VAULT.list) {
+    const tr = document.createElement('tr'), d = new Date(x.startedAt);
+    const cells = [x.subjectId || '—', (x.condition || '') + (x.run ?? ''), `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`, `${x.durationSec} 秒`, (x.savedJson ? 'JSON 済' : 'JSON 未') + '・' + (x.savedCsv ? 'CSV 済' : 'CSV 未') + (x.recovered ? '（復元）' : '')];
+    for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.append(td); }
+    tr.classList.toggle('unsaved', !x.savedJson);
+    const td = document.createElement('td');
+    for (const k of ['json', 'csv']) { const b = document.createElement('button'); b.textContent = k.toUpperCase(); b.onclick = () => saveFromVault(x.id, k); td.append(b); }
+    tr.append(td); t.append(tr);
+  }
+  box.append(t);
+}
+// 開いたときに、前に途中で終わった記録（chunks）が残っていれば保管庫へ移す
+async function vaultRecover() {
+  try {
+    const chunks = (await vtx('chunks', 'readonly', st => st.getAll())).sort((a, b) => a.id - b.id);
+    if (chunks.length && chunks[0].head) {
+      const h = chunks[0].head, rows = [], events = [];
+      for (const c of chunks.slice(1)) { rows.push(...(c.rows || [])); events.push(...(c.events || [])); }
+      const sj = h.subject, t = h.startedAt.replace(/[:.]/g, '-');
+      const id = (sj ? `${sj.id}_${sj.condition}${sj.run}_cva_${t}` : 'cva-' + t) + '_recovered';
+      const m = { ...(chunks[0].metaAtStart || {}), recovered: true, recoveredAt: new Date().toISOString(), note: '記録の途中でページが閉じたため、端末内に書き足した分から復元（最後の 5 秒ほどは欠けることがある）' };
+      await vaultFinish({ ...h, id, meta: m, rows, events }, true);
+      setStatus(`前に途中で終わった記録を復元して、端末の保管庫に入れました（${id}）。下の一覧から保存できます。`, true);
+    }
+  } catch (e) {}
+  vaultRefresh();
+}
+$('unsavedSave').onclick = async () => { const id = $('unsavedBig').dataset.id; if (id) { await saveFromVault(id, 'json'); await wait(900); await saveFromVault(id, 'csv'); } else { $('jsonBtn').click(); setTimeout(() => $('csvBtn').click(), 900); } $('unsavedBig').hidden = true; };
+$('unsavedClose').onclick = () => { $('unsavedBig').hidden = true; };
+vaultRecover();
+
+// ---------------------------------------------------------------- 0.10.0：物差しの写真
+// 映像を 1 枚止め、定規の 2 点（既定 0 cm と 10 cm）をタップ。座標は映像の画素（マーカーと同じ）。画像は保存しない
+const RULER = { minPx: 80, zoom: 5 };
+function rulerDraw() {
+  const R = S.ruler, cv = $('rulerCv'); if (!R?.img) return;
+  cv.width = R.img.width; cv.height = R.img.height; const g = cv.getContext('2d'); g.drawImage(R.img, 0, 0);
+  const lw = Math.max(2, R.img.width / 300);
+  for (const [i, p] of [R.p1, R.p2].entries()) if (p) { g.strokeStyle = i ? '#ff3b30' : '#ffd60a'; g.lineWidth = lw; g.beginPath(); g.arc(p[0], p[1], lw * 6, 0, 7); g.moveTo(p[0] - lw * 10, p[1]); g.lineTo(p[0] + lw * 10, p[1]); g.moveTo(p[0], p[1] - lw * 10); g.lineTo(p[0], p[1] + lw * 10); g.stroke(); }
+  if (R.p1 && R.p2) { g.strokeStyle = '#30d158'; g.lineWidth = lw; g.beginPath(); g.moveTo(...R.p1); g.lineTo(...R.p2); g.stroke(); }
+  rulerZoomDraw();
+}
+function rulerZoomDraw() {
+  const R = S.ruler, z = $('rulerZoom'), g = z.getContext('2d'), p = R?.[R.active]; g.fillStyle = '#000'; g.fillRect(0, 0, z.width, z.height); if (!p) return;
+  const half = z.width / RULER.zoom / 2; g.imageSmoothingEnabled = false;
+  g.drawImage(R.img, p[0] - half, p[1] - half, half * 2, half * 2, 0, 0, z.width, z.height);
+  g.strokeStyle = R.active === 'p1' ? '#ffd60a' : '#ff3b30'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(z.width / 2, 0); g.lineTo(z.width / 2, z.height); g.moveTo(0, z.height / 2); g.lineTo(z.width, z.height / 2); g.stroke();
+}
+function rulerInfo() {
+  const R = S.ruler, el = $('rulerInfo');
+  if (!R) { el.textContent = '物差しの写真：なし（メジャーの L を使います）'; el.classList.remove('warn'); return; }
+  if (!R.p2) { el.textContent = R.p1 ? `2 点目（${$('rulerCm').value} cm の目盛り）をタップしてください。` : '1 点目（0 cm の目盛り）をタップしてください。'; return; }
+  R.cm = +$('rulerCm').value || 10; R.px = Math.hypot(R.p2[0] - R.p1[0], R.p2[1] - R.p1[1]);
+  const small = R.px < RULER.minPx;
+  el.textContent = `物差しの写真：${R.cm} cm ＝ ${R.px.toFixed(1)} 画素（${(R.cm / R.px * 10).toFixed(3)} mm/画素）${R.carried ? '・前の回から引き継ぎ' : ''}。` + (small ? `2 点の間が ${RULER.minPx} 画素より狭いので、誤差が大きくなります。カメラを近づけるか、定規の長い範囲（例 0〜20 cm）を使ってください。` : '撮り直すときは「物差しの写真を撮る」。');
+  el.classList.toggle('warn', small); showLsag();
+}
+function clearRuler(msg) { S.ruler = null; $('rulerPanel').hidden = true; rulerInfo(); showLsag(); if (msg) setStatus(msg, true); }
+function showLsag() {
+  const el = $('lsagBig'), sc = markerScale(+$('tragusC7').value || null);
+  if (!sc || sc.source !== 'ruler') { el.hidden = true; return; }
+  const r = sc.tapeRatio, bad = r !== null && (r < 0.8 || r > 1.05);
+  el.hidden = false; el.classList.toggle('warn', bad);
+  el.innerHTML = `横から見た耳珠〜C7 L = <b>${sc.tragusC7SagCm.toFixed(1)} cm</b><small>ベクションアプリの L にはこの値を入れてください。${r !== null ? `メジャーの値との比 ${r.toFixed(2)}${bad ? '：マーカーの位置か物差しを確かめてください（記録は止めません）' : ''}` : ''}</small>`;
+}
+$('rulerShot').onclick = () => {
+  if (!S.running || !video.videoWidth) { setStatus('先にカメラを開始してください。', true); return; }
+  const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0);
+  S.ruler = { img: c, p1: null, p2: null, active: 'p1', cm: +$('rulerCm').value || 10, px: 0, takenAt: new Date().toISOString(), subjectId: $('subjId').value.trim().toUpperCase(), carried: false };
+  $('rulerPanel').hidden = false; rulerDraw(); rulerInfo(); say('物差しの写真を撮りました');
+};
+$('rulerCv').addEventListener('pointerdown', e => {
+  const R = S.ruler; if (!R?.img) return; const r = e.target.getBoundingClientRect();
+  const p = [(e.clientX - r.left) / r.width * R.img.width, (e.clientY - r.top) / r.height * R.img.height];
+  if (!R.p1 || (R.p1 && R.p2)) { R.p1 = p; R.p2 = null; R.active = 'p1'; } else { R.p2 = p; R.active = 'p2'; }
+  rulerDraw(); rulerInfo();
+});
+$('rulerZoom').addEventListener('pointerdown', e => {   // 拡大図の上で、今の点を細かく直す
+  const R = S.ruler, p = R?.[R?.active]; if (!p) return; const r = e.target.getBoundingClientRect(), z = $('rulerZoom'), half = z.width / RULER.zoom / 2;
+  R[R.active] = [p[0] - half + (e.clientX - r.left) / r.width * half * 2, p[1] - half + (e.clientY - r.top) / r.height * half * 2];
+  rulerDraw(); rulerInfo();
+});
+$('rulerCm').oninput = () => { if (S.ruler) rulerInfo(); };
+$('rulerClear').onclick = () => clearRuler();
+$('tragusC7').addEventListener('input', showLsag);

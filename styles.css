@@ -60,3 +60,24 @@ label.check{display:flex;align-items:center;gap:8px;font-size:12px}label.check i
 .retake-big span{display:block;font-size:12px;color:#735715}.retake-big strong{display:block;font-size:clamp(34px,11vw,56px);letter-spacing:.06em;font-variant-numeric:tabular-nums}
 .retake-big small{display:block;font-size:12px;color:#735715}
 .retake-big[hidden]{display:none}
+/* 0.10.0：端末に残っている記録・保存されていない回の警告 */
+.vault table{width:100%;border-collapse:collapse;font-size:13px}
+.vault th,.vault td{padding:4px 6px;border-bottom:1px solid rgba(128,128,128,.3);text-align:left}
+.vault tr.unsaved td{color:#c0392b;font-weight:700}
+.vault td button{padding:4px 8px;margin-right:4px;font-size:12px}
+.note.ok{color:#1e8449}
+.unsaved-big{position:fixed;inset:0;z-index:50;background:rgba(150,20,20,.95);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center}
+.unsaved-big h2{font-size:26px;margin:0 0 12px}
+.unsaved-big p{font-size:16px;line-height:1.6}
+.unsaved-big button{display:block;width:100%;max-width:420px;margin:12px auto;min-height:64px;font-size:20px}
+.unsaved-big[hidden]{display:none}
+
+/* 0.10.0：物差しの写真 */
+.ruler-box{border:1px dashed rgba(128,128,128,.6);border-radius:10px;padding:8px 10px;margin:8px 0}
+.ruler-box h3{margin:0 0 4px;font-size:15px}
+#rulerCv{width:100%;touch-action:manipulation;border-radius:6px;background:#000}
+.ruler-zoom-row{display:flex;gap:10px;align-items:flex-start;margin-top:6px}
+#rulerZoom{width:150px;height:150px;border:2px solid #e0b84a;border-radius:6px;touch-action:manipulation;flex:none}
+.lsag-big{font-size:22px;font-weight:800;padding:10px;border-radius:10px;background:rgba(30,132,73,.15);margin:8px 0}
+.lsag-big small{display:block;font-size:13px;font-weight:400}
+.lsag-big.warn{background:rgba(192,57,43,.18)}

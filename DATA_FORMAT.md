@@ -1,7 +1,27 @@
-# CVAカメラの記録の形式（0.9.0）
+# CVAカメラの記録の形式（0.10.0）
 
 対象：CVAカメラ 0.6.0（2026-11-15）。旧形式は 0.5.1、0.5.0（dual_test3）と 0.4.1（dual_test1・2）。
 **旧形式の列・キーは1つも消していません。** CSV の列（`rows`）は 0.4.1 と同じ並びで、0.5.1 で最後に `wall_ms` が1列増えました。0.6.0 では列は増えていません（`label` の値と `meta`・`events` のキーが増えただけ）。
+
+## 0.10.0 で増えたもの・変わったもの
+### `meta.scale`（物差し）。既存のキーは消していない
+| キー | 中身 |
+|---|---|
+| `cmPerPx` | 映像の 1 画素が何 cm か。物差しの写真があれば `ruler.cm ÷ ruler.px`、なければ `L（メジャー）÷ tragusC7SnapshotPx` |
+| `source` | `"ruler"`（物差しの写真から）か `"tape"`（メジャーの L から） |
+| `ruler` | `{p1:[x,y], p2:[x,y], px, cm, takenAt, carried}`（映像の画素。`carried` は前の回から引き継いだか）。写真がないときは null |
+| `tragusC7SnapshotPx` | マーカーを指定した写真での耳珠〜C7 の画素数 |
+| `tragusC7SagCm` | 横から見た耳珠〜C7（L_sag ＝ tragusC7SnapshotPx × cmPerPx）。`source = "tape"` のときは null |
+| `tragusC7TapeCm` | メジャーで測った耳珠〜C7（未入力は null） |
+| `tragusC7Cm` | 今までのキー。後方互換のため、メジャーの値をそのまま入れる |
+| `tapeRatio` | `tragusC7SagCm ÷ tragusC7TapeCm`（`source = "ruler"` でメジャーがあるとき）。0.8〜1.05 の外なら画面で注意 |
+
+- 物差しの写真そのもの（画像）は保存しない
+- `phone_x_cm`・`phone_y_cm` は、この `cmPerPx` を使う（物差しの写真の有無で値の大きさが変わりうる。`meta.scale.source` で区別する）
+
+### 端末の中の保管と復元
+- 回が終わるたびに、`{meta, events, rows}` を IndexedDB（`cva-camera-vault`）に入れる。中身は保存する JSON と同じ
+- 記録の途中でページが閉じたときに復元した記録は、ファイル名の最後が `_recovered`、`meta.recovered = true`、`meta.recoveredAt`。meta は記録を始めたときの値（`stoppedAt`・`detection`・`quality` はない）。最後の 5 秒ほどの行は欠けることがある
 
 ## 0.9.0 で増えたもの・変わったもの
 

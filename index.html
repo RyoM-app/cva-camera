@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>CVAカメラ — 1人で側面からCVAを測る</title>
-<link rel="stylesheet" href="styles.css?v=0.9.0">
+<link rel="stylesheet" href="styles.css?v=0.10.0">
 </head>
 <body>
 <main>
@@ -51,6 +51,17 @@
         <button class="primary" id="snapBtn" disabled>写真を撮る</button>
         <button id="retakeBtn" disabled>撮り直す</button>
       </div>
+      <div class="ruler-box">
+        <h3>物差しの写真（来室ごとに 1 回）</h3>
+        <p class="note">被験者がいつもの位置に座った状態で、定規を首の横・耳の下あたりに縦に当て、目盛りの面をカメラに向けます（耳珠・C7 のマーカーは隠さない）。撮ったら、写真の上で 0 cm と 10 cm の目盛りをタップします。タップすると拡大図が出るので、拡大図の上で目盛りの位置を合わせてください。撮り終えたら定規は外します。</p>
+        <div class="input-row"><button id="rulerShot">物差しの写真を撮る</button><label>2 点の間隔（cm）<input id="rulerCm" type="number" inputmode="decimal" min="1" max="50" step="0.1" value="10"></label><button id="rulerClear" class="small">消す</button></div>
+        <div id="rulerPanel" hidden>
+          <canvas id="rulerCv"></canvas>
+          <div class="ruler-zoom-row"><canvas id="rulerZoom" width="300" height="300"></canvas><p class="note" id="rulerZoomNote">拡大図：十字の位置が今の点です。拡大図をタップすると細かく直せます。</p></div>
+        </div>
+        <p class="note" id="rulerInfo">物差しの写真：なし（メジャーの L を使います）</p>
+      </div>
+      <p id="lsagBig" class="lsag-big" hidden></p>
       <div id="tapPanel" hidden>
         <p>写真の中のマーカーを、ボタンの順にタップします。</p>
         <div class="seg" role="group" aria-label="指定する部位">
@@ -82,7 +93,7 @@
           <label>回番号<input id="runNo" type="number" min="1" max="9" value="1"></label>
         </div>
         <div class="input-row">
-          <label>耳珠〜C7の長さ L（cm）<input id="tragusC7" type="number" inputmode="decimal" min="5" max="30" step="0.1" placeholder="例：12.5"></label>
+          <label>メジャーで測った耳珠〜C7（cm・参考）<input id="tragusC7" type="number" inputmode="decimal" min="5" max="30" step="0.1" placeholder="例：12.5"></label>
           <label>眼鏡<select id="glasses"><option value="">未入力</option><option value="glasses">眼鏡</option><option value="contacts">コンタクト</option><option value="none">なし</option></select></label>
           <label class="wide">メモ<input id="memo" type="text" placeholder="任意"></label>
         </div>
@@ -143,13 +154,18 @@
         <p id="retakePreview" class="note"></p>
         <button id="retakeBtn" class="primary" disabled>選んだ区間だけ取り直す</button>
       </div>
+      <p id="autoSaveNote" class="note ok" hidden></p>
+      <h3>端末に残っている記録</h3>
+      <p class="note">回が終わるたびに、ここ（端末の中）にも残します。保存し忘れた回も、ここから JSON と CSV を保存できます。赤い行はまだ JSON を保存していない回です。</p>
+      <div id="vaultList" class="vault"></div>
       <p class="note">CSV：時刻（posture-labと同じUnix時刻[ms]）、各マーカーの座標、CVA、渡邉角、姿勢のラベル。JSON：CSVの内容に加え、色の設定・解像度・案内と同期のイベント。</p>
     </section>
   </div>
 </div>
-<footer>CVAカメラ 0.9.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
+<div id="unsavedBig" class="unsaved-big" hidden><div><h2>この回はまだ保存されていません</h2><p>自動の保存ができませんでした。下のボタンで JSON と CSV を保存してください。記録は端末の中にも残っています。</p><button id="unsavedSave" class="primary">JSON と CSV を保存する</button><button id="unsavedClose">閉じる</button></div></div>
+<footer>CVAカメラ 0.10.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
 </main>
-<script src="protocol.js?v=0.9.0"></script>
-<script src="app.js?v=0.9.0"></script>
+<script src="protocol.js?v=0.10.0"></script>
+<script src="app.js?v=0.10.0"></script>
 </body>
 </html>
