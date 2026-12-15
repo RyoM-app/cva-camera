@@ -81,3 +81,8 @@ label.check{display:flex;align-items:center;gap:8px;font-size:12px}label.check i
 .lsag-big{font-size:22px;font-weight:800;padding:10px;border-radius:10px;background:rgba(30,132,73,.15);margin:8px 0}
 .lsag-big small{display:block;font-size:13px;font-weight:400}
 .lsag-big.warn{background:rgba(192,57,43,.18)}
+/* 0.11.0：今の被験者と条件を大きく出す（手持ちは色を変える） */
+.cond-big{margin:.6rem 0;padding:.6rem .8rem;border-radius:10px;font-size:1.5rem;font-weight:800;background:#e3f1f6;color:#0d3b4a;border:2px solid #4b97ad}
+.cond-big.c-hand{background:#fff1d6;color:#7a4300;border-color:#e09a2a}
+.cond-big.c-v1{background:#ece6fb;color:#3d2a7a;border-color:#7e64c9}
+.cond-big.c-practice{background:#eee;color:#444;border-color:#999}

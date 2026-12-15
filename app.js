@@ -13,7 +13,7 @@
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.10.0';
+const VERSION = '0.11.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -22,6 +22,7 @@ const QUALITY = {
   nodsMinimum: 1,
   maxColorClash: 0.3,           // 同じ色が肌・服・背景にマーカーの30%以上 → 追跡が外れやすい
 };
+const ATTEMPT_KEY = 'cva-camera.attempts.v1';   // 0.11.0：被験者・条件ごとの試みの回数
 const SUBJECT_KEY = 'cva-camera.subject.v1', SUBJECTS_KEY = 'cva-camera.subjects.v1', RETAKE_KEY = 'cva-camera.retakes.v1';   // RETAKE_KEY：元の回ごとの取り直しの回数   // 前回の入力と、被験者ごとの L・眼鏡
 const $ = id => document.getElementById(id);
 const video = $('video'), snap = $('snap'), overlay = $('overlay'), octx = overlay.getContext('2d');
@@ -62,7 +63,7 @@ const PRESETS = {
 };
 // posture-vection-lab と同時に計測するとき：基準(10秒) → 実験者が「終了の合図へ」を押すまで自由に記録 → うなずき
 PRESETS.free = [['基準', SAY.free, DURATION_SEC.firstBase], ['ベクション実験', '画面の文章を読んでください。姿勢は自由です', 'manual']];
-const PRESET_FOR = { fixed: 'stand', hand: 'dual' };   // 条件から案内の内容を選ぶ（練習は選んだまま）
+const PRESET_FOR = { fixed: 'stand', hand: 'dual', v1: 'free' };   // 条件から案内の内容を選ぶ（練習は選んだまま）
 let PROTOCOL = PRESETS.basic.map(x => x[0]), SAYS = PRESETS.basic.map(x => x[1]), SECS = PRESETS.basic.map(() => null);
 // うなずき（0.5.1）：基準＝合図の直前1秒のCVAの中央値（記録開始から1秒以内のフレームは使わない）。
 // 基準から drop 度以上下がり、その最小値から深さ（基準−最小値）の backFraction 以上戻ったら検出。待ち時間は最初・最後とも12秒
@@ -580,16 +581,22 @@ function setStage(stage, rowLabel, step = S.step) {   // 自動の案内の区�
   if (S.rec) S.rec.events.push(ev('stage', { stage, label: rowLabel, step, target_label: step >= 0 && step < PROTOCOL.length ? PROTOCOL[step] : '', retakeIndex: S.retakeIndex ?? null }));
 }
 // ---------------------------------------------------------------- 被験者・条件・回（前回の値を覚える）
-const COND_NAMES = { fixed: '固定', hand: '手持ち', practice: '練習' };
+const COND_NAMES = { fixed: '固定', hand: '手持ち', v1: 'V1', practice: '練習' };
+const COND_BIG = { fixed: '固定（スタンド）', hand: '手持ち', v1: 'V1（ベクションアプリと同時）', practice: '練習' };
+const NEXT_COND = { fixed: 'hand', hand: 'v1', v1: 'v1', practice: 'fixed' };   // 来室の順（固定 → 手持ち → V1）
+// 0.11.0：今の被験者と条件を大きく出す（手持ちは色を変える）
+function showCondBig() {
+  const el = $('condBig'); if (!el) return; const c = $('condition').value, id = $('subjId').value.trim().toUpperCase();
+  el.textContent = `${id || '（被験者ID 未入力）'}　${COND_BIG[c] || c}`; el.className = 'cond-big c-' + c;
+}
 function readJSON(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch (e) { return d; } }
 function writeJSON(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 function subjectForm() {
   const id = $('subjId').value.trim().toUpperCase(), L = $('tragusC7').value === '' ? null : +$('tragusC7').value;
-  return { id, condition: $('condition').value, run: +$('runNo').value || null, memo: $('memo').value.trim(), tragusC7Cm: L, glasses: $('glasses').value || null };
+  return { id, condition: $('condition').value, run: null, memo: $('memo').value.trim(), tragusC7Cm: L, glasses: $('glasses').value || null };
 }
 function checkSubject(f) {
   if (!/^P\d{2}$/.test(f.id)) return '被験者IDを P01 の形（Pと数字2桁）で入力してください';
-  if (!(f.run >= 1)) return '回番号を1以上で入力してください';
   if (f.tragusC7Cm !== null && !(f.tragusC7Cm >= 5 && f.tragusC7Cm <= 30)) return '耳珠〜C7の長さ L は5〜30 cmで入力してください';
   return null;
 }
@@ -599,14 +606,16 @@ function rememberSubject(f) {
 }
 function restoreSubject() {
   const f = readJSON(SUBJECT_KEY, null); if (!f) return;
-  $('subjId').value = f.id || ''; $('condition').value = f.condition || 'fixed'; $('runNo').value = f.run || 1; $('memo').value = f.memo || '';
+  $('subjId').value = f.id || ''; $('condition').value = COND_NAMES[f.condition] ? f.condition : 'fixed'; $('memo').value = f.memo || '';
   $('tragusC7').value = f.tragusC7Cm ?? ''; $('glasses').value = f.glasses || '';
 }
 function fillSubjectInfo() {   // 同じ被験者の2回目以降は、L と眼鏡を引き継ぐ
   const p = readJSON(SUBJECTS_KEY, {})[$('subjId').value.trim().toUpperCase()];
   if (p) { $('tragusC7').value = p.tragusC7Cm ?? ''; $('glasses').value = p.glasses || ''; }
 }
-function applyCondition() { const pr = PRESET_FOR[$('condition').value]; if (pr) $('preset').value = pr; protocolNote(); }
+function applyCondition() { const pr = PRESET_FOR[$('condition').value]; if (pr) $('preset').value = pr; protocolNote(); showCondBig(); }
+// 0.11.0：被験者・条件ごとに、何回目の試みかを数える（この端末で）
+function nextAttempt(id, cond) { const c = readJSON(ATTEMPT_KEY, {}), k = `${id}_${cond}`; c[k] = (c[k] || 0) + 1; writeJSON(ATTEMPT_KEY, c); return c[k]; }
 
 // ---------------------------------------------------------------- 終了時の品質判定
 function judgeQuality(last) {
@@ -638,6 +647,7 @@ function startRec() {
   const unsaved = VAULT.list.filter(x => !x.savedJson);
   if (unsaved.length && confirm(`保存していない回が ${unsaved.length} 件あります。保存してから始めますか？\n（OK：保存してから始める／キャンセル：このまま始める）`)) unsaved.forEach((x, i) => setTimeout(() => saveFromVault(x.id, 'json'), i * 800));
   rememberSubject(subj); keepAwake();
+  subj.attempt = nextAttempt(subj.id, subj.condition);   // 0.11.0
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}   // 開始の音のため、押した時点で音を使えるようにする
   for (const mk of Object.values(S.markers)) { mk.lost = 0; mk.found = 0; mk.frames = 0; mk.aRef = mk.snapArea; mk.prev = [mk.snapPos[0] * S.k, mk.snapPos[1] * S.k]; }
   setPhase('countdown');
@@ -655,7 +665,7 @@ function startRec() {
     S.rec.carriedOver = S.carry ?? null; S.carry = null; $('nextRunPanel').hidden = true; $('retakePanel').hidden = true;
     if (rt) {   // 取り直し：ファイル名に r1, r2… を付ける（元の回ごとに数える）
       const counts = readJSON(RETAKE_KEY, {}); rt.k = (counts[rt.of.file] || 0) + 1; counts[rt.of.file] = rt.k; writeJSON(RETAKE_KEY, counts);
-      S.rec.retake = { code: rt.code, steps: rt.steps, labels: rt.labels, k: rt.k, of: rt.of, version: rt.sch.retake.version };
+      S.rec.retake = { code: rt.code, steps: rt.steps, labels: rt.labels, k: rt.k, of: rt.of, retakeOf: rt.of?.startedAt ?? null, version: rt.sch.retake.version };
       S.retake = null;
     } else $('retakeBig').hidden = true;
     S.rec.clock = { dateNowMs: Date.now(), perfNowMs: +performance.now().toFixed(3), timeOrigin: performance.timeOrigin, note: '記録開始時の Date.now() と performance.now() の組。2台の時計のずれを後で見積もるため' };
@@ -757,8 +767,8 @@ function toneEvent(type, perf, info) {   // 鳴り始めの時刻で記録する
 async function runTimetable(sch) {
   const tok = S.rec, alive = () => S.rec === tok;
   // 開始の音：鳴り始めが進行表の t = 0（posture-lab はこの音を聞いて、同じ t = 0 から進む）
-  const tone = playTone('start'), t0 = tone.perf;
-  toneEvent('sync_tone_start', t0, tone.info);
+  const toneName = PP.START_TONE_FOR?.[sch.kind] || 'start', tone = playTone(toneName), t0 = tone.perf;   // 0.11.0：固定と手持ちで違う開始の音
+  toneEvent('sync_tone_start', t0, { ...tone.info, tone: toneName, kind: sch.kind });
   S.rec.timetableStart = { perf_ms: +t0.toFixed(1), wall_ms: wallMs(t0), protocolVersion: sch.protocolVersion, kind: sch.kind };
   S.rec.events.push(ev('timetable_start', { protocolVersion: sch.protocolVersion, kind: sch.kind, t0_perf_ms: +t0.toFixed(1), t0_wall_ms: wallMs(t0) }));
   setStage('prep', '準備', -1);
@@ -847,6 +857,8 @@ function meta() {
     markers: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, { color: m.color, snapshotPosition: m.snapPos, snapshotArea: m.snapArea, colorClash: m.clash }])),
     detection: S.last.detection,
     scale: S.last.scale ?? null,
+    tones: { use: PP.TONE_USE ?? null, startToneFor: PP.START_TONE_FOR ?? null, patterns: PP.TONES },
+    naming: { file: '被験者ID_条件_cva_開始時刻（取り直しは末尾に _retake）', attempt: 'subject.attempt：この端末で、同じ被験者・条件の何回目の試みか（取り直しも数える）', run: 'subject.run は 0.11.0 から使わない（null）' },
     columns: { label: '自動：準備・うなずき・案内中・移行中・各姿勢／手動：押したラベル', target_label: 'その区間で目標にしている姿勢', stage: 'prep | nod | guide | transition | hold | manual', step: '姿勢の番号（0から。基準は何度も出てくるので step で区別する）' },
     units: { epoch_ms: 'Unix時刻[ms] = performance.timeOrigin + perf_ms（posture-lab の meta.timeOrigin + t と同じ基準）', wall_ms: 'Unix時刻[ms] = clock.dateNowMs + (perf_ms − clock.perfNowMs)。端末のスリープで performance.now が止まっても、記録開始時の Date.now に合う。解析ではこちらを使う', coords: '映像の画素（左上が原点、左右反転なし）', phone_cm: 'phone_x_cm・phone_y_cm：その行の C7 を原点に、前が＋・上が＋（画像の傾きを補正）。cm = 画素 × scale.cmPerPx', angles: '度' },
     definitions: { cva: 'C7を通る水平線と C7→耳珠 のなす角（画像の傾きを補正）', watanabe: '肩峰→耳珠 と鉛直線のなす角（前傾が正）' },
@@ -858,7 +870,8 @@ function save(name, blobOrText, type) {
   document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
 }
 // ファイル名：P01_fixed1_cva_<時刻>（被験者の入力がない古い記録は cva-<時刻>）
-const fileId = () => { const t = S.last.startedAt.replace(/[:.]/g, '-'), sj = S.last.subject, r = S.last.retake ? `r${S.last.retake.k}` : ''; return sj ? `${sj.id}_${sj.condition}${sj.run}${r}_cva_${t}` : 'cva-' + t; };
+// 0.11.0：P01_fixed_cva_<時刻>（取り直しは末尾に _retake）。0.10.0 以前の記録（回番号あり）は今までの形
+const fileId = () => { const t = S.last.startedAt.replace(/[:.]/g, '-'), sj = S.last.subject; if (!sj) return 'cva-' + t; if (sj.run) return `${sj.id}_${sj.condition}${sj.run}${S.last.retake ? `r${S.last.retake.k}` : ''}_cva_${t}`; return `${sj.id}_${sj.condition}_cva_${t}${S.last.retake ? '_retake' : ''}`; };
 function toCSV(rows) { if (!rows.length) return ''; const k = Object.keys(rows[0]); return '﻿' + [k.join(','), ...rows.map(r => k.map(x => r[x]).join(','))].join('\n'); }
 
 // ---------------------------------------------------------------- 結線
@@ -877,7 +890,12 @@ function protocolNote() {
   $('protocolNote').textContent = `自動：うなずき → ${steps.join(' → ')} → うなずき（姿勢と基準で${steps.length}区間）。姿勢の間には必ず基準が入ります。うなずきを検出したら次へ進み、最後のうなずきを検出したら終わります。`;
 }
 $('protocol').onchange = protocolNote; $('preset').onchange = protocolNote;
-$('condition').onchange = applyCondition; $('subjId').onchange = () => { fillSubjectInfo(); if (S.ruler && S.ruler.subjectId !== $('subjId').value.trim().toUpperCase()) clearRuler('被験者IDが変わったので、物差しの写真を消しました。撮り直してください。'); };
+$('condition').onchange = applyCondition; $('subjId').oninput = showCondBig;
+$('subjId').onchange = () => {
+  // 0.11.0：前回と違う被験者IDにしたら、条件を「固定」、メモを空に戻す（前の人の条件で始めないように）
+  const prev = readJSON(SUBJECT_KEY, null)?.id || '', now = $('subjId').value.trim().toUpperCase();
+  if (now && now !== prev) { $('condition').value = 'fixed'; $('memo').value = ''; applyCondition(); setStatus(`新しい被験者（${now}）なので、条件を「固定」に戻しました。`); }
+  showCondBig(); fillSubjectInfo(); if (S.ruler && S.ruler.subjectId !== $('subjId').value.trim().toUpperCase()) clearRuler('被験者IDが変わったので、物差しの写真を消しました。撮り直してください。'); };
 restoreSubject(); applyCondition();
 $('camSel').onchange = () => { if (S.running) { stopCamera(); start(); } };
 $('csvBtn').onclick = () => { if (S.last?.vaultId) saveFromVault(S.last.vaultId, 'csv'); else { save(fileId() + '.csv', toCSV(S.last.rows), 'text/csv'); S.last.savedCsv = true; showNextRun(); } };
@@ -899,7 +917,7 @@ const VERIFY = { ms: 3000, minRate: 0.8 };
 function showNextRun() {
   if (!S.last || S.phase === 'recording' || S.phase === 'countdown') return;
   const sj = S.last.subject; $('nextRunPanel').hidden = false;
-  if (sj && !$('nextRunPanel').dataset.for?.includes(S.last.startedAt)) { $('nextCond').value = sj.condition || 'fixed'; $('nextRunNo').value = (sj.run || 0) + 1; $('nextRunPanel').dataset.for = S.last.startedAt; }
+  if (sj && !$('nextRunPanel').dataset.for?.includes(S.last.startedAt)) { $('nextCond').value = S.last.retake ? (sj.condition || 'fixed') : (NEXT_COND[sj.condition] || 'fixed'); $('nextRunPanel').dataset.for = S.last.startedAt; }
   $('nextRunNote').textContent = S.last.savedJson ? `前の回（${fileId()}）は保存の操作をしました。` : '注意：前の回の全記録JSONをまだ保存していません。先に保存してください。';
   $('nextRunNote').classList.toggle('warn', !S.last.savedJson);
 }
@@ -926,17 +944,17 @@ function verifyMarkers(ms = VERIFY.ms) {
     }, ms);
   });
 }
-async function carryToNextRun(cond, run, why = 'next_run') {
+async function carryToNextRun(cond, why = 'next_run') {
   const from = { file: fileId(), startedAt: S.last.startedAt, condition: S.last.subject?.condition ?? null, run: S.last.subject?.run ?? null, savedJson: !!S.last.savedJson };
   $('nextRunBtn').disabled = true; setStatus('今の映像でマーカーを確かめています（3秒）。そのまま動かないでください…');
   const v = await verifyMarkers();
   $('nextRunBtn').disabled = false;
-  $('condition').value = cond; $('runNo').value = run; applyCondition();
+  $('condition').value = cond; applyCondition();
   const rateText = Object.entries(v.rates).map(([n, r]) => `${NAMES[n]} ${Math.round(r * 100)}%`).join('・');
   if (v.ok) {
     S.carry = { carried: true, why, from, check: v, checkedAt: new Date().toISOString() };
     $('nextRunPanel').hidden = true; setPhase('live');
-    setStatus(`マーカーを確かめました（${rateText}）。マーカーの色・傾きの補正・被験者の情報を引き継ぎました。次の回（${COND_NAMES[cond] || cond}・${run}回目）をそのまま始められます。`);
+    setStatus(`マーカーを確かめました（${rateText}）。マーカーの色・傾きの補正・被験者の情報を引き継ぎました。次の回（${COND_NAMES[cond] || cond}）をそのまま始められます。`);
     return true;
   }
   // 見つからない → 今までの指定の手順に戻る
@@ -946,7 +964,7 @@ async function carryToNextRun(cond, run, why = 'next_run') {
   document.getElementById('snapBtn')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   return false;
 }
-$('nextRunBtn').onclick = () => carryToNextRun($('nextCond').value, +$('nextRunNo').value || 1);
+$('nextRunBtn').onclick = () => carryToNextRun($('nextCond').value);
 
 // ---------------------------------------------------------------- 部分の取り直し・追加の収録（0.8.0）
 // 終了画面に区間ごとの検出率（耳珠・C7 の両方が見えて CVA が求まったフレームの割合）。半分以上欠けた区間は赤くし、最初からチェックを入れる
@@ -986,7 +1004,7 @@ $('retakeBtn').onclick = async () => {
   const kind = retakeKind(), root = S.last.retake ? S.last.retake.of : { file: fileId(), startedAt: S.last.startedAt, condition: S.last.subject?.condition ?? null, run: S.last.subject?.run ?? null };
   S.retake = { kind, sch, code: sch.retake.code, steps: sch.retake.steps, labels: sch.retake.labels, of: root };
   // 条件・回番号は元の回のまま。マーカーなどは「次の回へ」と同じく、今の映像で確かめてから引き継ぐ
-  const ok = await carryToNextRun(root.condition ?? $('condition').value, root.run ?? (+$('runNo').value || 1), 'retake');
+  const ok = await carryToNextRun(root.condition ?? $('condition').value, 'retake');
   $('preset').value = kind; protocolNote();
   $('retakeBig').hidden = false; $('retakeBigCode').textContent = sch.retake.code;
   $('retakeBigList').textContent = `${sch.retake.labels.join('・')}（元の回 ${root.file}）。posture-lab の待機画面でこのコードを入力してください。`;
@@ -1033,7 +1051,7 @@ function vtx(store, mode, fn) {
 }
 function recHead(r) {   // 保管庫の一覧に出す情報
   const sj = r.subject || {}, rows = r.rows || [], t0 = rows[0]?.perf_ms, t1 = rows[rows.length - 1]?.perf_ms;
-  return { subjectId: sj.id || '', condition: sj.condition || '', run: sj.run ?? null, startedAt: r.startedAt, durationSec: t0 != null && t1 != null ? Math.round((t1 - t0) / 1000) : 0, preset: r.protocol?.preset ?? null };
+  return { subjectId: sj.id || '', condition: sj.condition || '', run: sj.run ?? null, attempt: sj.attempt ?? null, startedAt: r.startedAt, durationSec: t0 != null && t1 != null ? Math.round((t1 - t0) / 1000) : 0, preset: r.protocol?.preset ?? null };
 }
 function vaultBegin() {
   VAULT.saved = { rows: 0, events: 0 }; VAULT.chunk = 1; VAULT.lastAt = performance.now();
@@ -1090,7 +1108,7 @@ function renderVault() {
   const t = document.createElement('table'); t.innerHTML = '<tr><th>被験者</th><th>条件</th><th>開始</th><th>長さ</th><th>保存</th><th></th></tr>';
   for (const x of VAULT.list) {
     const tr = document.createElement('tr'), d = new Date(x.startedAt);
-    const cells = [x.subjectId || '—', (x.condition || '') + (x.run ?? ''), `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`, `${x.durationSec} 秒`, (x.savedJson ? 'JSON 済' : 'JSON 未') + '・' + (x.savedCsv ? 'CSV 済' : 'CSV 未') + (x.recovered ? '（復元）' : '')];
+    const cells = [x.subjectId || '—', (x.condition || '') + (x.run ?? '') + (x.attempt ? `（${x.attempt}回目）` : ''), `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`, `${x.durationSec} 秒`, (x.savedJson ? 'JSON 済' : 'JSON 未') + '・' + (x.savedCsv ? 'CSV 済' : 'CSV 未') + (x.recovered ? '（復元）' : '')];
     for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.append(td); }
     tr.classList.toggle('unsaved', !x.savedJson);
     const td = document.createElement('td');
@@ -1107,7 +1125,7 @@ async function vaultRecover() {
       const h = chunks[0].head, rows = [], events = [];
       for (const c of chunks.slice(1)) { rows.push(...(c.rows || [])); events.push(...(c.events || [])); }
       const sj = h.subject, t = h.startedAt.replace(/[:.]/g, '-');
-      const id = (sj ? `${sj.id}_${sj.condition}${sj.run}_cva_${t}` : 'cva-' + t) + '_recovered';
+      const id = (sj ? (sj.run ? `${sj.id}_${sj.condition}${sj.run}_cva_${t}` : `${sj.id}_${sj.condition}_cva_${t}`) : 'cva-' + t) + '_recovered';
       const m = { ...(chunks[0].metaAtStart || {}), recovered: true, recoveredAt: new Date().toISOString(), note: '記録の途中でページが閉じたため、端末内に書き足した分から復元（最後の 5 秒ほどは欠けることがある）' };
       await vaultFinish({ ...h, id, meta: m, rows, events }, true);
       setStatus(`前に途中で終わった記録を復元して、端末の保管庫に入れました（${id}）。下の一覧から保存できます。`, true);
