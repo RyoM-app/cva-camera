@@ -13,7 +13,7 @@
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.11.0';
+const VERSION = '0.12.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -640,12 +640,11 @@ function showQuality(q) {
   box.innerHTML = `<strong>${q.verdict}</strong>${q.ok ? (q.warnings.length ? list(q.warnings) + '<span>やり直さなくてかまいません。</span>' : '<span>検出率・うなずき・色の判定は、すべて基準を満たしています。</span>') : list(q.reasons) + list(q.warnings) + '<span>この回だけやり直してください。</span>'}`;
 }
 
-function startRec() {
+function startRec(opts = {}) {
   const subj = subjectForm(), bad = checkSubject(subj);
   if (bad) { setStatus(bad, true); return; }
-  // 0.10.0：保存していない回が残っていれば確かめる（押せば始められる。実験は止めない）
-  const unsaved = VAULT.list.filter(x => !x.savedJson);
-  if (unsaved.length && confirm(`保存していない回が ${unsaved.length} 件あります。保存してから始めますか？\n（OK：保存してから始める／キャンセル：このまま始める）`)) unsaved.forEach((x, i) => setTimeout(() => saveFromVault(x.id, 'json'), i * 800));
+  // 0.12.0：前の回が未保存（「保存できた」を押していない）なら、大きく止める（保存する／このまま進む）
+  if (!opts.passedGuard && S.last && lastUnsaved()) { SAVE_GATE.guard(saveItemFor(S.last)).then(go => { if (go) startRec({ passedGuard: true }); }); return; }
   rememberSubject(subj); keepAwake();
   subj.attempt = nextAttempt(subj.id, subj.condition);   // 0.11.0
   try { audio ??= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch (e) {}   // 開始の音のため、押した時点で音を使えるようにする
@@ -837,7 +836,7 @@ function stopRec(msg) {
     $('recStatus').textContent = `${msg || '記録を停止しました。'}（${S.last.rows.length}行、CVAが求まった割合 ${(v / Math.max(1, S.last.rows.length) * 100).toFixed(0)}%、検出：${det}${S.last.protocol ? `、うなずき検出 ${nods}/2` : ''}）`;
     S.last.quality = judgeQuality(S.last); showQuality(S.last.quality);
     say('記録を終了しました'); beep(520, 300);
-    vaultFinish(S.last).then(() => autoSave(S.last));   // 0.10.0：保管庫に入れてから、自動で JSON と CSV を保存
+    { const r = S.last; vaultFinish(r).then(() => offerSave(r)); }   // 0.12.0：保管庫に入れてから、画面を覆う「記録を保存する」を出す（自動では保存しない。JSON 1 つだけ）
   }
   S.stage = 'manual'; S.rowLabel = S.label; S.step = -1;
   $('recStatus').classList.remove('on');
@@ -1069,16 +1068,18 @@ async function vaultFinish(r, recovered = false) {
   try {
     await VAULT.busy;
     const keep = S.last; S.last = r; const m = recovered ? r.meta : meta(); const id = recovered ? r.id : fileId(); S.last = keep;
-    const item = { id, ...recHead(r), recovered, savedJson: false, savedCsv: false, archivedAt: new Date().toISOString(), record: { meta: m, events: r.events, rows: r.rows } };
+    if (m) SAVE_GATE.mark(m);   // 0.12.0：「保存できた」を押すまで未保存
+    const item = { id, ...recHead(r), recovered, savedJson: false, savedCsv: false, archivedAt: new Date().toISOString(), saveConfirm: { confirmedAt: null }, record: { meta: m, events: r.events, rows: r.rows } };
+    r.vaultRecord = item.record;
     await vtx('archives', 'readwrite', st => st.put(item));
     await vtx('chunks', 'readwrite', st => st.clear());
     r.vaultId = id; await vaultPrune(); await vaultRefresh();
     return id;
-  } catch (e) { setStatus('端末内の保管庫に入れられませんでした。すぐに JSON と CSV を保存してください。', true); showUnsavedBig(r); return null; }
+  } catch (e) { setStatus('端末内の保管庫に入れられませんでした。すぐに「記録を保存する」で JSON を保存してください。', true); return null; }
 }
 async function vaultPrune() {
   const all = (await vtx('archives', 'readonly', st => st.getAll())).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const drop = all.slice(VAULT.keep).filter(x => x.savedJson);
+  const drop = all.slice(VAULT.keep).filter(x => x.savedJson && !(x.saveConfirm && !x.saveConfirm.confirmedAt));   // 0.12.0：「保存できた」を押していない回は消さない
   if (drop.length) await vtx('archives', 'readwrite', st => drop.forEach(x => st.delete(x.id)));
 }
 async function vaultRefresh() {
@@ -1110,7 +1111,8 @@ function renderVault() {
     const tr = document.createElement('tr'), d = new Date(x.startedAt);
     const cells = [x.subjectId || '—', (x.condition || '') + (x.run ?? '') + (x.attempt ? `（${x.attempt}回目）` : ''), `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`, `${x.durationSec} 秒`, (x.savedJson ? 'JSON 済' : 'JSON 未') + '・' + (x.savedCsv ? 'CSV 済' : 'CSV 未') + (x.recovered ? '（復元）' : '')];
     for (const c of cells) { const td = document.createElement('td'); td.textContent = c; tr.append(td); }
-    tr.classList.toggle('unsaved', !x.savedJson);
+    tr.classList.toggle('unsaved', !x.savedJson || (x.saveConfirm && !x.saveConfirm.confirmedAt));
+    if (x.saveConfirm && !x.saveConfirm.confirmedAt) tr.cells[4].textContent = '【未保存】' + tr.cells[4].textContent;
     const td = document.createElement('td');
     for (const k of ['json', 'csv']) { const b = document.createElement('button'); b.textContent = k.toUpperCase(); b.onclick = () => saveFromVault(x.id, k); td.append(b); }
     tr.append(td); t.append(tr);
@@ -1131,7 +1133,12 @@ async function vaultRecover() {
       setStatus(`前に途中で終わった記録を復元して、端末の保管庫に入れました（${id}）。下の一覧から保存できます。`, true);
     }
   } catch (e) {}
-  vaultRefresh();
+  await vaultRefresh();
+  // 0.12.0：開いたときに未保存の回があれば、最初に大きく知らせる（一覧から 1 回押せば JSON を保存できる）
+  try {
+    const un = (await vtx('archives', 'readonly', st => st.getAll())).filter(x => x.saveConfirm && !x.saveConfirm.confirmedAt).sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+    if (un.length) SAVE_GATE.notice(un.map(x => vaultItem(x.id, x.record)));
+  } catch (e) {}
 }
 $('unsavedSave').onclick = async () => { const id = $('unsavedBig').dataset.id; if (id) { await saveFromVault(id, 'json'); await wait(900); await saveFromVault(id, 'csv'); } else { $('jsonBtn').click(); setTimeout(() => $('csvBtn').click(), 900); } $('unsavedBig').hidden = true; };
 $('unsavedClose').onclick = () => { $('unsavedBig').hidden = true; };
@@ -1191,3 +1198,30 @@ $('rulerZoom').addEventListener('pointerdown', e => {   // 拡大図の上で、
 $('rulerCm').oninput = () => { if (S.ruler) rulerInfo(); };
 $('rulerClear').onclick = () => clearRuler();
 $('tragusC7').addEventListener('input', showLsag);
+
+// ---------------------------------------------------------------- 0.12.0：回が終わったときの保存（save-gate.js）
+// 自動では保存しない。画面を覆う「記録を保存する」を実験者が 1 回押し、その操作の中で JSON 1 つだけを保存する。「保存できた」を押すまで未保存
+async function markVault(id, fn) { try { const item = await vtx('archives', 'readonly', st => st.get(id)); if (!item) return; fn(item); await vtx('archives', 'readwrite', st => st.put(item)); await vaultRefresh(); } catch (e) {} }
+function vaultItem(id, record, r = null) {
+  return { name: id + '.json', label: id, getText: () => JSON.stringify(record),
+    onRequested: res => { const at = new Date().toISOString(); if (record.meta) { const c = SAVE_GATE.mark(record.meta); c.requestedAt = at; c.method = res; }
+      if (res === 'cancelled' || res === 'error') return;
+      if (r) { r.savedJson = true; showNextRun(); }
+      markVault(id, it => { it.savedJson = true; it.jsonSavedAt = at; if (it.record?.meta) { const c = SAVE_GATE.mark(it.record.meta); c.requestedAt = at; c.method = res; } }); },
+    onConfirmed: () => { const at = new Date().toISOString(); if (record.meta) SAVE_GATE.mark(record.meta).confirmedAt = at; if (r) r.saveConfirmedAt = at;
+      markVault(id, it => { it.saveConfirm = { ...(it.saveConfirm || {}), confirmedAt: at }; if (it.record?.meta) SAVE_GATE.mark(it.record.meta).confirmedAt = at; });
+      setStatus(`保存できたことを記録しました（${id}）。`); } };
+}
+function saveItemFor(r) {
+  if (r.vaultId && r.vaultRecord) return vaultItem(r.vaultId, r.vaultRecord, r);
+  // 保管庫に入れられなかったとき：手元の記録から JSON を作る
+  const keep = S.last; S.last = r; const id = fileId(); let m = null; try { m = meta(); } finally { S.last = keep; }
+  if (m) SAVE_GATE.mark(m);
+  const record = { meta: m, events: r.events, rows: r.rows };
+  return { ...vaultItem(id, record, r), onRequested: res => { if (res !== 'cancelled' && res !== 'error') { r.savedJson = true; showNextRun(); } }, onConfirmed: () => { r.saveConfirmedAt = new Date().toISOString(); setStatus(`保存できたことを記録しました（${id}）。`); } };
+}
+function lastUnsaved() { return !!S.last && !S.last.saveConfirmedAt; }
+function offerSave(r) {
+  if (!r) return;
+  SAVE_GATE.offer(saveItemFor(r)).then(res => { if (res === 'later') setStatus('この回はまだ保存されていません。下の「全記録JSON」か保管庫の一覧、または次の回の前に出る画面から保存してください。', true); });
+}

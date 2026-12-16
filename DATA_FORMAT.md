@@ -3,6 +3,11 @@
 対象：CVAカメラ 0.6.0（2026-11-15）。旧形式は 0.5.1、0.5.0（dual_test3）と 0.4.1（dual_test1・2）。
 **旧形式の列・キーは1つも消していません。** CSV の列（`rows`）は 0.4.1 と同じ並びで、0.5.1 で最後に `wall_ms` が1列増えました。0.6.0 では列は増えていません（`label` の値と `meta`・`events` のキーが増えただけ）。
 
+## 0.12.0 で増えたもの・変わったもの（既存のキーは消していない）
+- `meta.saveConfirm`：`{ rule: 'SG-20261216', requestedAt, method, confirmedAt }`。`method` は `shared`（共有の画面）・`downloaded`・`cancelled`。`confirmedAt` は実験者が「保存できた」を押した時刻（保存したファイルの中では、押す前に書き出すので null のまま。端末の保管の中の記録に入る）。null の回は未保存として扱う
+- 回の終わりに自動で出すファイルはなくした。保存は JSON 1 つ（`<meta.id>.json`）だけ
+- 保管庫（IndexedDB）の各回に `saveConfirm.confirmedAt` を足した
+
 ## 0.11.0 で増えたもの・変わったもの（既存のキーは消していない）
 - `meta.subject.attempt`：この端末で、同じ被験者・条件の何回目の試みか（取り直しも数える）。`meta.subject.run` は使わない（null）
 - `meta.subject.condition` に `v1` が増えた（V1 と同時の記録。案内の内容は free）
