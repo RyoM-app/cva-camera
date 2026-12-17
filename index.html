@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>CVAカメラ — 1人で側面からCVAを測る</title>
-<link rel="stylesheet" href="styles.css?v=0.13.0">
+<link rel="stylesheet" href="styles.css?v=0.14.0">
 </head>
 <body>
 <main>
 <header>
-  <div><div class="eyebrow">SIDE-VIEW CVA CAMERA · 0.13.0</div><h1>CVAカメラ</h1></div>
+  <div><div class="eyebrow">SIDE-VIEW CVA CAMERA · 0.14.0</div><h1>CVAカメラ</h1></div>
   <span class="badge">実験用・未検証</span>
 </header>
 <p class="intro">体の横に置いたスマホのカメラで、耳珠・C7・肩峰（と、任意でスマホ）の色マーカーを追跡し、CVAと渡邉角を記録します。1人で使えるように、撮影と記録開始にセルフタイマーと音声の案内があります。カメラの傾きは重力センサーで自動補正します。映像は、選んだときだけ端末に保存し、どこにも送信しません。</p>
@@ -22,6 +22,7 @@
       <canvas id="overlay"></canvas>
       <div id="previewHint">「内カメラを開始」を押してください</div>
       <div id="countdown" hidden></div>
+      <div id="overlapWarn" hidden>マーカーが重なっています</div>
       <span class="mode-label" id="modeLabel">待機中</span>
     </div>
     <div class="live">
@@ -72,6 +73,8 @@
           <button data-target="level">水平線（手動・任意）</button>
         </div>
         <p class="note" id="tapHint">耳珠のマーカーをタップしてください。</p>
+        <p class="same-color" id="sameColorInfo" hidden></p>
+        <p class="note" id="sameColorNote" hidden></p>
         <p class="note warn-box" id="clashInfo" hidden></p>
         <p class="note"><b id="rollInfo">傾き補正：—</b> <button id="levelResetBtn" class="small">センサーの補正に戻す</button></p>
       </div>
@@ -163,11 +166,11 @@
   </div>
 </div>
 <div id="unsavedBig" class="unsaved-big" hidden><div><h2>この回はまだ保存されていません</h2><p>自動の保存ができませんでした。下のボタンで JSON と CSV を保存してください。記録は端末の中にも残っています。</p><button id="unsavedSave" class="primary">JSON と CSV を保存する</button><button id="unsavedClose">閉じる</button></div></div>
-<footer>CVAカメラ 0.13.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
+<footer>CVAカメラ 0.14.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
 </main>
-<script src="protocol.js?v=0.13.0"></script>
-<script src="save-gate.js?v=0.13.0"></script>
-<script src="app.js?v=0.13.0"></script>
-<script src="aim.js?v=0.13.0"></script>
+<script src="protocol.js?v=0.14.0"></script>
+<script src="save-gate.js?v=0.14.0"></script>
+<script src="app.js?v=0.14.0"></script>
+<script src="aim.js?v=0.14.0"></script>
 </body>
 </html>

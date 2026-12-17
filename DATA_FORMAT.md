@@ -3,6 +3,14 @@
 対象：CVAカメラ 0.6.0（2026-11-15）。旧形式は 0.5.1、0.5.0（dual_test3）と 0.4.1（dual_test1・2）。
 **旧形式の列・キーは1つも消していません。** CSV の列（`rows`）は 0.4.1 と同じ並びで、0.5.1 で最後に `wall_ms` が1列増えました。0.6.0 では列は増えていません（`label` の値と `meta`・`events` のキーが増えただけ）。
 
+## 0.14.0 で増えたもの・変わったもの（既存の列・キーは消していない）
+- `rows` の最後に 2 列：`tragus_c7_gap_ratio`（その行の耳珠〜C7 の間隔 ÷ マーカーを指定した写真での間隔。どちらかを見失った行は空）、`marker_overlap`（比が 0.5 未満・1.5 超なら 1。追跡がもう一方のマーカーに乗り移ったとみなす）
+- `marker_overlap = 1` の行は `valid = 0`。`cva_deg`・座標は消さずに残す（解析で見直せるように）。0.13.0 までは `valid` は「CVA が求まったか」だけだった
+- `meta.quality.markerOverlap`：`{ frames, framesBothFound, fraction, longestSec, periods: [{ startPerfMs, endPerfMs, startWallMs, endWallMs, startIso, durationSec, frames, labels }], rule }`。0.5 秒以内の切れ目はつなげて 1 つの時間帯にする。`longestSec` が 1 秒以上なら品質は「やり直し推奨」、短いだけなら「注意」
+- `meta.quality.rules` に `gapRatioMin`・`gapRatioMax`・`overlapRedoSec`・`overlapJoinMs`・`sameHueDeg` が増えた
+- `meta.markers.<部位>.colorClash`（と `detection.<部位>.colorClash`）は、ほかの指定済みのマーカーのまわりを除いて数える。0.13.0 までは、同じ色のほかのマーカーも数えていた（比べるときは注意）
+- 肩峰の `colorClash` が 0.3 を超えても「注意」（0.13.0 までは「やり直し推奨」）
+
 ## 0.13.0 で増えたもの・変わったもの（既存のキーは消していない）
 - `meta.markers.<部位>.pickMethod`：そのマーカーの指定のしかた。`auto`（自動の提案の位置のまま「決定」）・`aim`（照準を動かして「決定」）・`tap`（写真を直接タップ、今までの方法）。前の版の記録にはない（null 扱い）
 - `meta.markerPicking`：`{ ui: 'B-20261217', snapshotAt, method: {部位: auto|aim|tap}, suggested: {部位: [x, y]}, suggestSource: {部位: 'previous'|'saturation'}, carried }`。`suggested` は自動の提案の位置（映像の画素）。`previous` は前に決定した色と位置から、`saturation` は彩度の高いかたまりの配置から。`carried` は「同じ設定で次の回へ」で引き継いだ回

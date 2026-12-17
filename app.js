@@ -13,15 +13,21 @@
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
 // 0.13.0：マーカー・水平線・物差しの点を、照準で狙って「決定」で指定する（aim.js、依頼 B-20261217）。計算は変えない
+// 0.14.0：耳珠と C7 の取り違えを防ぐ（同じ色の警告・間隔が外れたフレームは valid = 0、依頼 C-20261217）。色の重なりの判定で、ほかのマーカーのまわりを数えない・肩峰は「注意」（依頼 20261216）。計算は変えない
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
   requiredMarkers: ['tragus', 'c7'],
   nodsRequired: 2,              // うなずきの検出（最初と最後）。1/2 は「注意」（解析でCVAの谷と相互相関で救える）、0/2 だけ「やり直し推奨」
   nodsMinimum: 1,
-  maxColorClash: 0.3,           // 同じ色が肌・服・背景にマーカーの30%以上 → 追跡が外れやすい
+  maxColorClash: 0.3,           // 同じ色が肌・服・背景にマーカーの30%以上 → 追跡が外れやすい（0.14.0：肩峰は CVA に使わないので「注意」だけ）
+  // 0.14.0：耳珠〜C7 の間隔が、マーカーを指定した写真での間隔の 50% 未満・150% 超のフレームは「重なり」（追跡がもう一方に乗り移った）として valid = 0
+  gapRatioMin: 0.5, gapRatioMax: 1.5,
+  overlapRedoSec: 1,            // 重なりが続けてこの秒数以上 → 「やり直し推奨」。それより短いだけなら「注意」
+  overlapJoinMs: 500,           // 重なりのフレームの間がこれ以下なら、続いている 1 つの時間帯とみなす
+  sameHueDeg: 30,               // 指定したマーカーの色相の差がこれ未満 → 同じ色（耳珠と C7 は大きく警告、C7 と肩峰は知らせるだけ）
 };
 const ATTEMPT_KEY = 'cva-camera.attempts.v1';   // 0.11.0：被験者・条件ごとの試みの回数
 const SUBJECT_KEY = 'cva-camera.subject.v1', SUBJECTS_KEY = 'cva-camera.subjects.v1', RETAKE_KEY = 'cva-camera.retakes.v1';   // RETAKE_KEY：元の回ごとの取り直しの回数   // 前回の入力と、被験者ごとの L・眼鏡
@@ -211,10 +217,11 @@ function markerColor(img, px, py) {
   return { color, blob: b2 };
 }
 // 同じ色が、マーカー以外（肌・服・背景）にどれだけあるか。マーカーの面積に対する比
-function colorClash(img, color, blob) {
-  const { width: W, height: H, data } = img, r = 2.5 * Math.sqrt(blob.area / Math.PI) + 3; let n = 0;
+// 0.14.0：others（ほかの指定済みのマーカー。{x, y, area} 処理画素）のまわりも数えない
+function colorClash(img, color, blob, others = []) {
+  const { width: W, height: H, data } = img, rad = b => 2.5 * Math.sqrt(b.area / Math.PI) + 3, ex = [blob, ...others].map(b => [b.x, b.y, rad(b)]); let n = 0;
   for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) {
-    if (Math.hypot(x - blob.x, y - blob.y) < r) continue;
+    if (ex.some(([bx, by, r]) => Math.hypot(x - bx, y - by) < r)) continue;
     if (matches(data, (y * W + x) * 4, color)) n += 4;
   }
   return n / blob.area;
@@ -404,11 +411,31 @@ function record(t, meta, ang) {
   row.phone_x = ph && ph.pos ? +ph.pos[0].toFixed(2) : ''; row.phone_y = ph && ph.pos ? +ph.pos[1].toFixed(2) : ''; row.phone_area = ph && ph.pos ? Math.round(ph.area) : '';
   if (ph && ph.pos && c7 && c7.pos && sc) { const [dx, dy] = phoneFromC7(ph.pos, c7.pos, S.roll, S.facing); row.phone_x_cm = +(dx * sc.cmPerPx).toFixed(2); row.phone_y_cm = +(dy * sc.cmPerPx).toFixed(2); }
   else { row.phone_x_cm = ''; row.phone_y_cm = ''; }
+  // 0.14.0：耳珠〜C7 の間隔 ÷ 写真での間隔（最後の列に追加）。50% 未満・150% 超は重なり（marker_overlap = 1）として valid = 0。cva_deg は消さずに残す
+  const g = gapRatio(); row.tragus_c7_gap_ratio = g === null ? '' : +g.toFixed(3);
+  row.marker_overlap = g !== null && (g < QUALITY.gapRatioMin || g > QUALITY.gapRatioMax) ? 1 : 0;
+  if (row.marker_overlap) row.valid = 0;
+  $('overlapWarn').hidden = !row.marker_overlap;
   S.rec.rows.push(row);
   if (t - VAULT.lastAt >= VAULT.everyMs) vaultAppend();
   if (S.rec.rows.length % 15 === 0) $('recStatus').textContent = `記録中：${S.rec.rows.length}行（${((t - S.rec.t0) / 1000).toFixed(0)}秒）・${S.rowLabel}`;
 }
 
+function gapRatio() {
+  const T = S.markers.tragus, C = S.markers.c7; if (!T?.pos || !C?.pos || !T.snapPos || !C.snapPos) return null;
+  const g0 = Math.hypot(T.snapPos[0] - C.snapPos[0], T.snapPos[1] - C.snapPos[1]); return g0 > 0 ? Math.hypot(T.pos[0] - C.pos[0], T.pos[1] - C.pos[1]) / g0 : null;
+}
+// 0.14.0：重なりのまとめ（解析用。meta.quality.markerOverlap）
+function overlapSummary(rows) {
+  const both = rows.filter(r => r.tragus_c7_gap_ratio !== '' && r.tragus_c7_gap_ratio !== undefined), bad = rows.filter(r => r.marker_overlap === 1), periods = [];
+  for (const r of bad) { const p = periods[periods.length - 1];
+    if (p && r.perf_ms - p.endPerfMs <= QUALITY.overlapJoinMs) { p.endPerfMs = r.perf_ms; p.endWallMs = r.wall_ms; p.frames++; if (!p.labels.includes(r.label)) p.labels.push(r.label); }
+    else periods.push({ startPerfMs: r.perf_ms, endPerfMs: r.perf_ms, startWallMs: r.wall_ms, endWallMs: r.wall_ms, frames: 1, labels: [r.label] }); }
+  for (const p of periods) { p.durationSec = +((p.endPerfMs - p.startPerfMs) / 1000).toFixed(2); p.startIso = p.startWallMs ? new Date(p.startWallMs).toISOString() : null; }
+  const longest = periods.reduce((a, p) => Math.max(a, p.durationSec), 0);
+  return { frames: bad.length, framesBothFound: both.length, fraction: both.length ? +(bad.length / both.length).toFixed(4) : null, longestSec: longest, periods,
+    rule: { gapRatioMin: QUALITY.gapRatioMin, gapRatioMax: QUALITY.gapRatioMax, redoSec: QUALITY.overlapRedoSec, joinMs: QUALITY.overlapJoinMs, note: '耳珠〜C7 の間隔 ÷ マーカーを指定した写真での間隔が範囲の外のフレーム。続けて redoSec 秒以上で「やり直し推奨」' } };
+}
 // ---------------------------------------------------------------- うなずきの検出
 // 純粋な関数（nodBase・nodStep）は、記録済みのデータで確かめられるようにしてある
 function nodBase(rows, t, t0) {   // 合図の直前 baseWindowMs のCVAの中央値。記録開始から skipFirstMs 以内の行は除く
@@ -561,7 +588,7 @@ function setMarker(t, mc, method) {
   const { color, blob: b } = mc, clash = colorClash(S.snapImg, color, b);
   S.markers[t] = { color, clash, prev: [b.x, b.y], rad: Math.sqrt(b.area / Math.PI), lost: 0, found: 0, frames: 0, pos: [b.x / S.k, b.y / S.k], area: b.area / (S.k * S.k), aRef: b.area / (S.k * S.k), snapArea: b.area / (S.k * S.k), snapPos: [b.x / S.k, b.y / S.k], pickMethod: method };
   if (S.pick) S.pick.method[t] = method;
-  updateClash();
+  recomputeClash(); updateClash();
   if (S.markers.tragus && S.markers.c7) S.facing = S.markers.tragus.prev[0] > S.markers.c7.prev[0] ? 1 : -1;
 }
 // 手動の水平線（2 点）
@@ -569,8 +596,24 @@ function setLevel(pts) {
   S.level = pts.slice(0, 2); if (S.level.length < 2) return;
   let [p, q] = S.level; if (q[0] < p[0]) [p, q] = [q, p]; S.roll = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI; S.rollSrc = 'manual'; setStatus(`水平線を設定しました。${rollText()}`); $('rollInfo').textContent = rollText();
 }
+// 0.14.0：写真の上で、すべてのマーカーの色の重なりを、ほかのマーカーのまわりを除いて数え直す
+function snapBlob(m) { return { x: m.snapPos[0] * S.k, y: m.snapPos[1] * S.k, area: m.snapArea * S.k * S.k }; }
+function recomputeClash() {
+  if (!S.snapImg) return;
+  for (const [n, m] of Object.entries(S.markers)) m.clash = colorClash(S.snapImg, m.color, snapBlob(m), Object.entries(S.markers).filter(([o]) => o !== n).map(([, o]) => snapBlob(o)));
+}
+// 0.14.0：色相の差（0〜180°）と、同じ色のマーカーの知らせ
+function hueDiff(a, b) { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; }
+function sameColor() {
+  const M = S.markers, same = (a, b) => M[a] && M[b] && hueDiff(M[a].color.h, M[b].color.h) < QUALITY.sameHueDeg;
+  return { tragusC7: !!same('tragus', 'c7'), c7Acromion: !!same('c7', 'acromion') };
+}
+const SAME_TC7 = '耳珠と C7 が同じ色です。違う色のマーカーにしてください', SAME_CA = 'C7 と肩峰が同じ色です（離れていれば問題ありません）';
 // 色の重なりの警告：マーカーと同じ色が、ほかの場所にマーカーの30%以上あれば知らせる
 function updateClash() {
+  const sc = sameColor();
+  $('sameColorInfo').hidden = !sc.tragusC7; $('sameColorInfo').textContent = sc.tragusC7 ? `⚠ ${SAME_TC7}（色相の差 ${hueDiff(S.markers.tragus.color.h, S.markers.c7.color.h).toFixed(0)}°）` : '';
+  $('sameColorNote').hidden = !sc.c7Acromion; $('sameColorNote').textContent = sc.c7Acromion ? SAME_CA : '';
   const bad = Object.entries(S.markers).filter(([, m]) => m.clash > 0.3);
   $('clashInfo').hidden = !bad.length;
   $('clashInfo').textContent = bad.length ? `注意：${bad.map(([n, m]) => `${NAMES[n]}の色が、肌・服・背景にもあります（マーカーの${Math.round(m.clash * 100)}%）`).join('、')}。追跡が外れやすいので、別の色のマーカーに替えるか、色相の許容幅を狭めてください。紫の範囲で確認できます。` : '';
@@ -644,8 +687,10 @@ function judgeQuality(last) {
     else if (nods < QUALITY.nodsRequired) { const miss = ['start', 'end'].filter(w => !last.events.some(e => e.type === 'nod_detected' && e.which === w)).map(w => w === 'start' ? '最初' : '最後'); warnings.push(`うなずきの検出が ${nods}/${QUALITY.nodsRequired}（${miss.join('・')}を検出できませんでした。もう一方で時刻を合わせられます）`); }
     if (!last.events.some(e => e.type === 'sync_cue' && e.which === 'end')) reasons.push('案内が最後まで進んでいません（途中で停止しました）');
   }
-  for (const [n, d] of Object.entries(last.detection)) if (d.colorClash > QUALITY.maxColorClash) (OPTIONAL_MARKERS.includes(n) ? warnings : reasons).push(`${NAMES[n]}の色が肌・服・背景にもあります（マーカーの${Math.round(d.colorClash * 100)}%）`);
-  return { ok: !reasons.length, verdict: reasons.length ? 'やり直し推奨' : warnings.length ? '注意' : 'OK', reasons, warnings, detectionRates: rates, nodsDetected: nods, rules: QUALITY };
+  for (const [n, d] of Object.entries(last.detection)) if (d.colorClash > QUALITY.maxColorClash) (OPTIONAL_MARKERS.includes(n) || n === 'acromion' ? warnings : reasons).push(`${NAMES[n]}の色が肌・服・背景にもあります（マーカーの${Math.round(d.colorClash * 100)}%）`);   // 0.14.0：肩峰は CVA に使わないので「注意」
+  const ov = overlapSummary(last.rows || []);
+  if (ov.frames) (ov.longestSec >= QUALITY.overlapRedoSec ? reasons : warnings).push(`耳珠と C7 のマーカーが重なった時間があります（${ov.periods.length}回、最長 ${ov.longestSec.toFixed(1)} 秒、両方が見えたフレームの ${(100 * (ov.fraction ?? 0)).toFixed(1)}%）`);
+  return { ok: !reasons.length, verdict: reasons.length ? 'やり直し推奨' : warnings.length ? '注意' : 'OK', reasons, warnings, detectionRates: rates, nodsDetected: nods, rules: QUALITY, markerOverlap: ov };
 }
 function showQuality(q) {
   const box = $('qualityBox'); box.hidden = false; box.className = 'quality ' + (q.ok ? (q.warnings.length ? 'warn' : 'ok') : 'ng');
@@ -849,6 +894,7 @@ function stopRec(msg) {
     S.last.markerPicking = S.pick ? { ui: S.pick.ui, snapshotAt: S.pick.snapshotAt ?? null, method: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, m.pickMethod ?? null])), suggested: S.pick.suggested, suggestSource: S.pick.suggestSource, carried: !!S.last.carriedOver?.carried } : null;
     const det = Object.entries(S.last.detection).map(([n, d]) => `${NAMES[n]} ${Math.round(100 * (d.rate ?? 0))}%`).join('・');
     $('recStatus').textContent = `${msg || '記録を停止しました。'}（${S.last.rows.length}行、CVAが求まった割合 ${(v / Math.max(1, S.last.rows.length) * 100).toFixed(0)}%、検出：${det}${S.last.protocol ? `、うなずき検出 ${nods}/2` : ''}）`;
+    $('overlapWarn').hidden = true;
     S.last.quality = judgeQuality(S.last); showQuality(S.last.quality);
     say('記録を終了しました'); beep(520, 300);
     { const r = S.last; vaultFinish(r).then(() => offerSave(r)); }   // 0.12.0：保管庫に入れてから、画面を覆う「記録を保存する」を出す（自動では保存しない。JSON 1 つだけ）
@@ -919,7 +965,7 @@ $('videoBtn').onclick = () => { if (S.lastVideo) save(fileId() + '.' + S.lastVid
 $('maskBtn').onclick = () => { S.showMask = !S.showMask; $('maskBtn').textContent = S.showMask ? '検出範囲の表示を消す' : '色の検出範囲を表示'; if (S.phase === 'frozen') redrawSnap(); };
 $('resetBtn').onclick = () => { S.markers = {}; if (S.pick) S.pick.method = {}; updateClash(); S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); selectTarget('tragus'); if (S.phase === 'frozen') { setPhase('frozen'); redrawSnap(); } };
 $('levelResetBtn').onclick = () => { S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); if (S.phase === 'frozen') redrawSnap(); };
-const bind = (id, key) => { $(id).oninput = e => { S[key] = +e.target.value; $(id + 'V').textContent = e.target.value; if (key === 'hTol') { Object.values(S.markers).forEach(m => { m.color.hTol = Math.min(S.hTol, m.color.hAuto ?? S.hTol); if (S.snapImg) m.clash = colorClash(S.snapImg, m.color, { x: m.snapPos[0] * S.k, y: m.snapPos[1] * S.k, area: m.snapArea * S.k * S.k }); }); updateClash(); if (S.phase === 'frozen') redrawSnap(); } }; };
+const bind = (id, key) => { $(id).oninput = e => { S[key] = +e.target.value; $(id + 'V').textContent = e.target.value; if (key === 'hTol') { Object.values(S.markers).forEach(m => { m.color.hTol = Math.min(S.hTol, m.color.hAuto ?? S.hTol); }); recomputeClash(); updateClash(); if (S.phase === 'frozen') redrawSnap(); } }; };
 bind('hTol', 'hTol'); bind('minArea', 'minArea'); bind('proc', 'procLong');
 addEventListener('resize', () => { layout(); if (S.phase === 'frozen') redrawSnap(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && (S.phase === 'recording' || S.phase === 'countdown')) stopRec('画面が非表示になったため記録を停止しました。保存してください。'); });
@@ -949,7 +995,7 @@ function verifyMarkers(ms = VERIFY.ms) {
       const rates = {}, clash = {}, reasons = [];
       for (const [n, mk] of set) {
         rates[n] = mk.frames ? +(mk.found / mk.frames).toFixed(3) : 0;
-        clash[n] = S.img && mk.found ? +colorClash(S.img, mk.color, { x: mk.prev[0], y: mk.prev[1], area: (mk.aRef || mk.snapArea) * S.k * S.k }).toFixed(3) : null;
+        clash[n] = S.img && mk.found ? +colorClash(S.img, mk.color, { x: mk.prev[0], y: mk.prev[1], area: (mk.aRef || mk.snapArea) * S.k * S.k }, set.filter(([o]) => o !== n).map(([, o]) => ({ x: o.prev[0], y: o.prev[1], area: (o.aRef || o.snapArea) * S.k * S.k }))).toFixed(3) : null;
         if (OPTIONAL_MARKERS.includes(n)) { /* スマホは見つからなくても引き継ぐ（記録中に見えたところから追跡する） */ }
         else if (rates[n] < VERIFY.minRate) reasons.push(`${NAMES[n]}が見つかりません（${Math.round(rates[n] * 100)}%）`);
         else if (clash[n] > QUALITY.maxColorClash) reasons.push(`${NAMES[n]}と同じ色が、肌・服・背景にも出ています（${Math.round(clash[n] * 100)}%）`);

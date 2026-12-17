@@ -151,8 +151,9 @@ function aimEnter() {   // 今の手順に入ったとき：照準を置く位�
   $('aimTitle').textContent = `${A.i + 1}/${A.steps.length}　${stepName(t)}`;
   $('aimSkip').hidden = !(A.mode === 'markers' && AIM_OPTIONAL.includes(t));
   $('aimBack').disabled = A.i === 0;
-  aimMsg(A.mode !== 'markers' ? '照準を目盛り・線に合わせて「決定」を押してください。指は写真のどこをなぞってもかまいません。'
-    : A.autoAt ? '自動で候補に照準を置きました。合っていれば「決定」。違えば、写真をなぞって照準を動かしてください。' : '写真をなぞって照準をマーカーに近づけ、「決定」を押してください。');
+  const sc = A.mode === 'markers' ? sameColor() : {}, warn = sc.tragusC7 ? `⚠ ${SAME_TC7}。` : ''; A.warnMsg = warn;   // 0.14.0：耳珠と C7 が同じ色なら大きく出す
+  aimMsg(warn + (A.mode !== 'markers' ? '照準を目盛り・線に合わせて「決定」を押してください。指は写真のどこをなぞってもかまいません。'
+    : A.autoAt ? '自動で候補に照準を置きました。合っていれば「決定」。違えば、写真をなぞって照準を動かしてください。' : '写真をなぞって照準をマーカーに近づけ、「決定」を押してください。') + (sc.c7Acromion ? `（${SAME_CA}）` : ''), !!warn);
 }
 function aimMsg(m, err) { $('aimMsg').textContent = m; $('aimMsg').classList.toggle('err', !!err); A.msgErr = !!err; }
 function aimNext() { A.i++; if (A.i >= A.steps.length) { aimFinish(); return; } aimEnter(); aimDraw(); }
@@ -236,12 +237,12 @@ aimCv.addEventListener('pointermove', e => {
   }
   if (!A.drag) return; const q = pt(e), s = aimScale();
   if (Math.hypot(q[0] - A.drag.start[0], q[1] - A.drag.start[1]) > 8) A.drag.moved = true;
-  if (A.drag.moved) { A.cur = clampImg([A.cur[0] + (q[0] - A.drag.last[0]) / s, A.cur[1] + (q[1] - A.drag.last[1]) / s]); keepCurVisible(); if (A.msgErr) aimMsg(''); aimRequest(); }
+  if (A.drag.moved) { A.cur = clampImg([A.cur[0] + (q[0] - A.drag.last[0]) / s, A.cur[1] + (q[1] - A.drag.last[1]) / s]); keepCurVisible(); if (A.msgErr) aimMsg(A.warnMsg || '', !!A.warnMsg); aimRequest(); }
   A.drag.last = q;
 });
 function aimUp(e) {
   if (!A.ptr.has(e.pointerId)) return; A.ptr.delete(e.pointerId);
-  if (A.drag && !A.drag.moved && performance.now() - A.drag.t0 < 350 && e.type === 'pointerup') { A.cur = clampImg(scr2img(pt(e))); keepCurVisible(); if (A.msgErr) aimMsg(''); aimRequest(); }
+  if (A.drag && !A.drag.moved && performance.now() - A.drag.t0 < 350 && e.type === 'pointerup') { A.cur = clampImg(scr2img(pt(e))); keepCurVisible(); if (A.msgErr) aimMsg(A.warnMsg || '', !!A.warnMsg); aimRequest(); }
   A.drag = null; if (A.ptr.size < 2) A.pinch = null; if (A.ptr.size === 0) A.ignore = false;
 }
 aimCv.addEventListener('pointerup', aimUp); aimCv.addEventListener('pointercancel', aimUp);
