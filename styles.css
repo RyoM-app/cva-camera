@@ -86,3 +86,16 @@ label.check{display:flex;align-items:center;gap:8px;font-size:12px}label.check i
 .cond-big.c-hand{background:#fff1d6;color:#7a4300;border-color:#e09a2a}
 .cond-big.c-v1{background:#ece6fb;color:#3d2a7a;border-color:#7e64c9}
 .cond-big.c-practice{background:#eee;color:#444;border-color:#999}
+/* 0.13.0：照準で狙って「決定」（画面いっぱい。ページのズームを使わない） */
+html.aim-open,html.aim-open body{overflow:hidden;overscroll-behavior:none}
+#aim{position:fixed;inset:0;z-index:60;background:#000;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;touch-action:none;-webkit-user-select:none;user-select:none}
+#aim[hidden]{display:none}
+.aim-top{padding:calc(6px + env(safe-area-inset-top)) 10px 6px;background:#102c36;color:#fff;font-size:14px;line-height:1.4}
+.aim-top b{display:block;font-size:17px}
+#aimMsg{font-size:13px;color:#cfe3e8}#aimMsg.err{color:#ffb4a2;font-weight:700}
+#aimCv{width:100%;height:100%;min-height:0;display:block;touch-action:none}
+#aimMag{position:absolute;top:calc(74px + env(safe-area-inset-top));border:3px solid #ffd34d;border-radius:10px;box-shadow:0 4px 14px #000a;pointer-events:none}
+.aim-bar{display:flex;gap:6px;padding:6px 8px;background:#102c36;flex-wrap:wrap}
+.aim-bar button{flex:1 1 0;min-height:52px;font-size:14px;padding:6px 2px;white-space:nowrap}
+.aim-bar button[hidden]{display:none}
+#aimOk{min-height:72px;font-size:24px;border-radius:0;margin:0;padding-bottom:calc(8px + env(safe-area-inset-bottom))}

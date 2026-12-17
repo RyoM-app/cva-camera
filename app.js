@@ -12,8 +12,9 @@
 // 0.7.0：本実験の手順（stand・dual）を進行表（protocol.js、posture-lab と同じファイル）で固定の長さに。基準は6秒、最後のうなずきの前に基準、うなずきの声かけ
 // 0.6.0：手順に「自然」「悪い姿勢」「読書」を追加、声かけの変更（guidanceVersion 20261115）、途中の基準で戻れているかを音声で知らせる
 // 0.5.1：うなずきの検出を緩める（10°下がって深さの半分戻る、12秒）、1/2は「注意」、各行に wall_ms、固定の「うつむく」の声かけ
+// 0.13.0：マーカー・水平線・物差しの点を、照準で狙って「決定」で指定する（aim.js、依頼 B-20261217）。計算は変えない
 // 角度の定義は cva_tracker.py（Python版）と同じ。
-const VERSION = '0.12.0';
+const VERSION = '0.13.0';
 // 終了時の品質判定（本実験の「事前に決める除外基準」に合わせる）。満たさなければ「やり直し推奨」
 const QUALITY = {
   minDetectionRate: 0.95,       // 耳珠・C7の検出率がこれ未満 → その回を除外
@@ -529,9 +530,12 @@ function takeSnapshot() {
     S.markers = {}; S.level = [];
     S.sensorRoll = meanRoll(1000); S.snapGrav = S.grav ? { ...S.grav, devRoll: S.devRoll, devPitch: S.devPitch } : null; applySensorRoll();
     setPhase('frozen'); selectTarget('tragus'); draw({ cva: null, wat: null }); readouts({ cva: null, wat: null });
-    say('撮影しました。写真のマーカーをタップしてください');
-    setStatus(`撮影しました。${rollText()}。写真の中の耳珠のマーカーをタップしてください。`);
+    // 0.13.0：自動の提案（前の回の色と位置、なければ彩度の高いかたまり）を置いて、照準の画面を開く
+    const sg = aimSuggest(); S.pick = { ui: AIM.version, suggested: sg.sug, suggestSource: sg.src, method: {}, snapshotAt: new Date().toISOString() };
+    say('撮影しました');   // 0.13.0：マーカーの指定（実験者への案内）は読み上げない
+    setStatus(`撮影しました。${rollText()}。照準の画面で、耳珠 → C7 → 肩峰 → スマホ の順に「決定」を押してください。`);
     $('rollInfo').textContent = rollText();
+    aimOpen('markers', 'tragus');
   });
 }
 function onTap(ev) {
@@ -541,20 +545,29 @@ function onTap(ev) {
   if (S.target === 'level') {
     if (S.level.length >= 2) S.level = [];
     S.level.push([x, y]);
-    if (S.level.length === 2) { let [p, q] = S.level; if (q[0] < p[0]) [p, q] = [q, p]; S.roll = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI; S.rollSrc = 'manual'; setStatus(`水平線を設定しました。${rollText()}`); $('rollInfo').textContent = rollText(); }
+    if (S.level.length === 2) setLevel(S.level);
     redrawSnap(); return;
   }
   const px = Math.round(x * S.k), py = Math.round(y * S.k), mc = markerColor(S.snapImg, px, py);   // 写真の上で実際に検出できるか確かめる
   if (!mc) { setStatus(`${NAMES[S.target]}の色を検出できません。マーカーの中心をタップし直してください。`, true); return; }
-  const { color, blob: b } = mc, clash = colorClash(S.snapImg, color, b);
-  S.markers[S.target] = { color, clash, prev: [b.x, b.y], rad: Math.sqrt(b.area / Math.PI), lost: 0, found: 0, frames: 0, pos: [b.x / S.k, b.y / S.k], area: b.area / (S.k * S.k), aRef: b.area / (S.k * S.k), snapArea: b.area / (S.k * S.k), snapPos: [b.x / S.k, b.y / S.k] };
-  updateClash();
-  if (S.markers.tragus && S.markers.c7) S.facing = S.markers.tragus.prev[0] > S.markers.c7.prev[0] ? 1 : -1;
-  const done = NAMES[S.target];
-  const order = ['tragus', 'c7', 'acromion', 'phone'], i = order.indexOf(S.target);
+  const t = S.target; setMarker(t, mc, 'tap');
+  const order = ['tragus', 'c7', 'acromion', 'phone'], i = order.indexOf(t);
   if (i >= 0 && i < order.length - 1) selectTarget(order[i + 1]); else hint();
   setPhase('frozen'); redrawSnap();
-  if (!(S.markers.tragus && S.markers.c7)) setStatus(`${done}を設定しました（色相 ${color.h.toFixed(0)}°、彩度 ${(color.s * 100).toFixed(0)}%）。`, clash > 0.3);
+  if (!(S.markers.tragus && S.markers.c7)) setStatus(`${NAMES[t]}を設定しました（色相 ${mc.color.h.toFixed(0)}°、彩度 ${(mc.color.s * 100).toFixed(0)}%）。`, S.markers[t].clash > 0.3);
+}
+// マーカーを確定する（タップでも照準でも同じ。mc は markerColor の結果、method：tap | aim | auto）
+function setMarker(t, mc, method) {
+  const { color, blob: b } = mc, clash = colorClash(S.snapImg, color, b);
+  S.markers[t] = { color, clash, prev: [b.x, b.y], rad: Math.sqrt(b.area / Math.PI), lost: 0, found: 0, frames: 0, pos: [b.x / S.k, b.y / S.k], area: b.area / (S.k * S.k), aRef: b.area / (S.k * S.k), snapArea: b.area / (S.k * S.k), snapPos: [b.x / S.k, b.y / S.k], pickMethod: method };
+  if (S.pick) S.pick.method[t] = method;
+  updateClash();
+  if (S.markers.tragus && S.markers.c7) S.facing = S.markers.tragus.prev[0] > S.markers.c7.prev[0] ? 1 : -1;
+}
+// 手動の水平線（2 点）
+function setLevel(pts) {
+  S.level = pts.slice(0, 2); if (S.level.length < 2) return;
+  let [p, q] = S.level; if (q[0] < p[0]) [p, q] = [q, p]; S.roll = Math.atan2(q[1] - p[1], q[0] - p[0]) * 180 / Math.PI; S.rollSrc = 'manual'; setStatus(`水平線を設定しました。${rollText()}`); $('rollInfo').textContent = rollText();
 }
 // 色の重なりの警告：マーカーと同じ色が、ほかの場所にマーカーの30%以上あれば知らせる
 function updateClash() {
@@ -564,7 +577,7 @@ function updateClash() {
 }
 function redrawSnap() { S.img = S.snapImg; const ang = angles(); draw(ang); readouts(ang); showLsag(); if (ang.cva !== null) setStatus(`写真でのCVA：${ang.cva.toFixed(1)}°（${rollText()}）。問題なければ「記録スタート」を押してください。`); }
 function selectTarget(t) { S.target = t; document.querySelectorAll('[data-target]').forEach(b => b.classList.toggle('sel', b.dataset.target === t)); hint(); }
-function hint() { $('tapHint').textContent = S.target === 'level' ? '水色の点線（センサーの水平）がずれているときだけ使います。壁の水平なテープなど、本当に水平な線の上を2点タップしてください。' : `${NAMES[S.target]}のマーカーをタップしてください。`; }
+function hint() { $('tapHint').textContent = S.target === 'level' ? '水色の点線（センサーの水平）がずれているときだけ使います。壁の水平なテープなど、本当に水平な線の上の 2 点を照準で指定します。' : `ボタンを押すと照準の画面が開きます（${NAMES[S.target]}から）。写真を直接タップしても指定できます。`; }
 
 function ev(type, extra = {}) { const t = performance.now(); return { type, epoch_ms: +(performance.timeOrigin + t).toFixed(1), perf_ms: +t.toFixed(1), wall_ms: wallMs(t), label: S.rowLabel, ...extra }; }
 // 0.5.1：wall_ms = 記録開始時の Date.now() ＋（perf − 記録開始時の perf）。Android で画面がスリープしていると
@@ -832,6 +845,8 @@ function stopRec(msg) {
     $('csvBtn').disabled = $('jsonBtn').disabled = false;
     const v = S.last.rows.filter(r => r.valid).length, nods = S.last.events.filter(e => e.type === 'nod_detected').length;
     S.last.detection = Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, { found: m.found, frames: m.frames, rate: m.frames ? +(m.found / m.frames).toFixed(3) : null, colorClash: +m.clash.toFixed(3) }]));
+    // 0.13.0：マーカーの指定のしかた（auto：自動の提案をそのまま決定／aim：照準を動かして決定／tap：写真を直接タップ）
+    S.last.markerPicking = S.pick ? { ui: S.pick.ui, snapshotAt: S.pick.snapshotAt ?? null, method: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, m.pickMethod ?? null])), suggested: S.pick.suggested, suggestSource: S.pick.suggestSource, carried: !!S.last.carriedOver?.carried } : null;
     const det = Object.entries(S.last.detection).map(([n, d]) => `${NAMES[n]} ${Math.round(100 * (d.rate ?? 0))}%`).join('・');
     $('recStatus').textContent = `${msg || '記録を停止しました。'}（${S.last.rows.length}行、CVAが求まった割合 ${(v / Math.max(1, S.last.rows.length) * 100).toFixed(0)}%、検出：${det}${S.last.protocol ? `、うなずき検出 ${nods}/2` : ''}）`;
     S.last.quality = judgeQuality(S.last); showQuality(S.last.quality);
@@ -853,7 +868,8 @@ function meta() {
     roll: { deg: S.roll, source: S.rollSrc, sensorDeviceRollDeg: S.sensorRoll, gravityAtSnapshot: S.snapGrav, levelPoints: S.level,
       note: '端末の左右の傾き θ = atan2(-gx, gy)。内カメラの画像では水平線が θ、外カメラでは -θ 傾く' },
     recordedVideo: S.lastVideo ? { mode: S.lastVideo.mode, mime: S.lastVideo.mime, startEpochMs: S.lastVideo.startEpoch, bytes: S.lastVideo.bytes } : null,
-    markers: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, { color: m.color, snapshotPosition: m.snapPos, snapshotArea: m.snapArea, colorClash: m.clash }])),
+    markers: Object.fromEntries(Object.entries(S.markers).map(([n, m]) => [n, { color: m.color, snapshotPosition: m.snapPos, snapshotArea: m.snapArea, colorClash: m.clash, pickMethod: m.pickMethod ?? null }])),
+    markerPicking: S.last.markerPicking ?? null,
     detection: S.last.detection,
     scale: S.last.scale ?? null,
     tones: { use: PP.TONE_USE ?? null, startToneFor: PP.START_TONE_FOR ?? null, patterns: PP.TONES },
@@ -877,7 +893,7 @@ function toCSV(rows) { if (!rows.length) return ''; const k = Object.keys(rows[0
 $('startBtn').onclick = start; $('stopBtn').onclick = stopCamera;
 $('snapBtn').onclick = takeSnapshot; $('retakeBtn').onclick = takeSnapshot;
 overlay.addEventListener('pointerdown', onTap);
-document.querySelectorAll('[data-target]').forEach(b => b.onclick = () => selectTarget(b.dataset.target));
+document.querySelectorAll('[data-target]').forEach(b => b.onclick = () => { selectTarget(b.dataset.target); if (S.phase === 'frozen') b.dataset.target === 'level' ? aimOpen('level') : aimOpen('markers', b.dataset.target); });
 document.querySelectorAll('[data-label]').forEach(b => b.onclick = () => setLabel(b.dataset.label));
 $('recBtn').onclick = () => (S.phase === 'recording' || S.phase === 'countdown') ? stopRec() : startRec();
 $('syncBtn').onclick = () => { if (S.rec) { S.rec.events.push(ev('sync')); setStatus('同期の合図を記録しました。'); } };
@@ -901,7 +917,7 @@ $('csvBtn').onclick = () => { if (S.last?.vaultId) saveFromVault(S.last.vaultId,
 $('jsonBtn').onclick = () => { if (S.last?.vaultId) saveFromVault(S.last.vaultId, 'json'); else { save(fileId() + '.json', JSON.stringify({ meta: meta(), events: S.last.events, rows: S.last.rows }), 'application/json'); S.last.savedJson = true; showNextRun(); } };
 $('videoBtn').onclick = () => { if (S.lastVideo) save(fileId() + '.' + S.lastVideo.ext, S.lastVideo.blob); };
 $('maskBtn').onclick = () => { S.showMask = !S.showMask; $('maskBtn').textContent = S.showMask ? '検出範囲の表示を消す' : '色の検出範囲を表示'; if (S.phase === 'frozen') redrawSnap(); };
-$('resetBtn').onclick = () => { S.markers = {}; updateClash(); S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); selectTarget('tragus'); if (S.phase === 'frozen') { setPhase('frozen'); redrawSnap(); } };
+$('resetBtn').onclick = () => { S.markers = {}; if (S.pick) S.pick.method = {}; updateClash(); S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); selectTarget('tragus'); if (S.phase === 'frozen') { setPhase('frozen'); redrawSnap(); } };
 $('levelResetBtn').onclick = () => { S.level = []; applySensorRoll(); $('rollInfo').textContent = rollText(); if (S.phase === 'frozen') redrawSnap(); };
 const bind = (id, key) => { $(id).oninput = e => { S[key] = +e.target.value; $(id + 'V').textContent = e.target.value; if (key === 'hTol') { Object.values(S.markers).forEach(m => { m.color.hTol = Math.min(S.hTol, m.color.hAuto ?? S.hTol); if (S.snapImg) m.clash = colorClash(S.snapImg, m.color, { x: m.snapPos[0] * S.k, y: m.snapPos[1] * S.k, area: m.snapArea * S.k * S.k }); }); updateClash(); if (S.phase === 'frozen') redrawSnap(); } }; };
 bind('hTol', 'hTol'); bind('minArea', 'minArea'); bind('proc', 'procLong');
@@ -1182,7 +1198,7 @@ $('rulerShot').onclick = () => {
   if (!S.running || !video.videoWidth) { setStatus('先にカメラを開始してください。', true); return; }
   const c = document.createElement('canvas'); c.width = video.videoWidth; c.height = video.videoHeight; c.getContext('2d').drawImage(video, 0, 0);
   S.ruler = { img: c, p1: null, p2: null, active: 'p1', cm: +$('rulerCm').value || 10, px: 0, takenAt: new Date().toISOString(), subjectId: $('subjId').value.trim().toUpperCase(), carried: false };
-  $('rulerPanel').hidden = false; rulerDraw(); rulerInfo(); say('物差しの写真を撮りました');
+  $('rulerPanel').hidden = false; rulerDraw(); rulerInfo(); say('物差しの写真を撮りました'); aimOpen('ruler');
 };
 $('rulerCv').addEventListener('pointerdown', e => {
   const R = S.ruler; if (!R?.img) return; const r = e.target.getBoundingClientRect();
@@ -1197,6 +1213,7 @@ $('rulerZoom').addEventListener('pointerdown', e => {   // 拡大図の上で、
 });
 $('rulerCm').oninput = () => { if (S.ruler) rulerInfo(); };
 $('rulerClear').onclick = () => clearRuler();
+$('rulerAim').onclick = () => aimOpen('ruler');
 $('tragusC7').addEventListener('input', showLsag);
 
 // ---------------------------------------------------------------- 0.12.0：回が終わったときの保存（save-gate.js）

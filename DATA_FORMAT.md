@@ -3,6 +3,11 @@
 対象：CVAカメラ 0.6.0（2026-11-15）。旧形式は 0.5.1、0.5.0（dual_test3）と 0.4.1（dual_test1・2）。
 **旧形式の列・キーは1つも消していません。** CSV の列（`rows`）は 0.4.1 と同じ並びで、0.5.1 で最後に `wall_ms` が1列増えました。0.6.0 では列は増えていません（`label` の値と `meta`・`events` のキーが増えただけ）。
 
+## 0.13.0 で増えたもの・変わったもの（既存のキーは消していない）
+- `meta.markers.<部位>.pickMethod`：そのマーカーの指定のしかた。`auto`（自動の提案の位置のまま「決定」）・`aim`（照準を動かして「決定」）・`tap`（写真を直接タップ、今までの方法）。前の版の記録にはない（null 扱い）
+- `meta.markerPicking`：`{ ui: 'B-20261217', snapshotAt, method: {部位: auto|aim|tap}, suggested: {部位: [x, y]}, suggestSource: {部位: 'previous'|'saturation'}, carried }`。`suggested` は自動の提案の位置（映像の画素）。`previous` は前に決定した色と位置から、`saturation` は彩度の高いかたまりの配置から。`carried` は「同じ設定で次の回へ」で引き継いだ回
+- 色・追跡・角度の計算は変えていない。行（CSV）の列も同じ
+
 ## 0.12.0 で増えたもの・変わったもの（既存のキーは消していない）
 - `meta.saveConfirm`：`{ rule: 'SG-20261216', requestedAt, method, confirmedAt }`。`method` は `shared`（共有の画面）・`downloaded`・`cancelled`。`confirmedAt` は実験者が「保存できた」を押した時刻（保存したファイルの中では、押す前に書き出すので null のまま。端末の保管の中の記録に入る）。null の回は未保存として扱う
 - 回の終わりに自動で出すファイルはなくした。保存は JSON 1 つ（`<meta.id>.json`）だけ

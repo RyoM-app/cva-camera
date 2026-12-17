@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>CVAカメラ — 1人で側面からCVAを測る</title>
-<link rel="stylesheet" href="styles.css?v=0.12.0">
+<link rel="stylesheet" href="styles.css?v=0.13.0">
 </head>
 <body>
 <main>
 <header>
-  <div><div class="eyebrow">SIDE-VIEW CVA CAMERA · 0.12.0</div><h1>CVAカメラ</h1></div>
+  <div><div class="eyebrow">SIDE-VIEW CVA CAMERA · 0.13.0</div><h1>CVAカメラ</h1></div>
   <span class="badge">実験用・未検証</span>
 </header>
 <p class="intro">体の横に置いたスマホのカメラで、耳珠・C7・肩峰（と、任意でスマホ）の色マーカーを追跡し、CVAと渡邉角を記録します。1人で使えるように、撮影と記録開始にセルフタイマーと音声の案内があります。カメラの傾きは重力センサーで自動補正します。映像は、選んだときだけ端末に保存し、どこにも送信しません。</p>
@@ -53,8 +53,8 @@
       </div>
       <div class="ruler-box">
         <h3>物差しの写真（来室ごとに 1 回）</h3>
-        <p class="note">被験者がいつもの位置に座った状態で、定規を首の横・耳の下あたりに縦に当て、目盛りの面をカメラに向けます（耳珠・C7 のマーカーは隠さない）。撮ったら、写真の上で 0 cm と 10 cm の目盛りをタップします。タップすると拡大図が出るので、拡大図の上で目盛りの位置を合わせてください。撮り終えたら定規は外します。</p>
-        <div class="input-row"><button id="rulerShot">物差しの写真を撮る</button><label>2 点の間隔（cm）<input id="rulerCm" type="number" inputmode="decimal" min="1" max="50" step="0.1" value="10"></label><button id="rulerClear" class="small">消す</button></div>
+        <p class="note">被験者がいつもの位置に座った状態で、定規を首の横・耳の下あたりに縦に当て、目盛りの面をカメラに向けます（耳珠・C7 のマーカーは隠さない）。撮ると照準の画面が開くので、0 cm と 10 cm の目盛りに照準を合わせて「決定」を押します（写真や下の拡大図を直接タップしても直せます）。撮り終えたら定規は外します。</p>
+        <div class="input-row"><button id="rulerShot">物差しの写真を撮る</button><label>2 点の間隔（cm）<input id="rulerCm" type="number" inputmode="decimal" min="1" max="50" step="0.1" value="10"></label><button id="rulerAim">照準で目盛りを指定</button><button id="rulerClear" class="small">消す</button></div>
         <div id="rulerPanel" hidden>
           <canvas id="rulerCv"></canvas>
           <div class="ruler-zoom-row"><canvas id="rulerZoom" width="300" height="300"></canvas><p class="note" id="rulerZoomNote">拡大図：十字の位置が今の点です。拡大図をタップすると細かく直せます。</p></div>
@@ -63,7 +63,7 @@
       </div>
       <p id="lsagBig" class="lsag-big" hidden></p>
       <div id="tapPanel" hidden>
-        <p>写真の中のマーカーを、ボタンの順にタップします。</p>
+        <p>撮影すると照準の画面が開きます。指で写真のどこをなぞっても照準が動きます（2 本指で写真の拡大・移動）。照準をマーカーに近づけて「決定」を押すと、次のマーカーへ進みます。やり直すときは下のボタンで開き直します。</p>
         <div class="seg" role="group" aria-label="指定する部位">
           <button data-target="tragus" class="sel">耳珠</button>
           <button data-target="c7">C7</button>
@@ -163,10 +163,11 @@
   </div>
 </div>
 <div id="unsavedBig" class="unsaved-big" hidden><div><h2>この回はまだ保存されていません</h2><p>自動の保存ができませんでした。下のボタンで JSON と CSV を保存してください。記録は端末の中にも残っています。</p><button id="unsavedSave" class="primary">JSON と CSV を保存する</button><button id="unsavedClose">閉じる</button></div></div>
-<footer>CVAカメラ 0.12.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
+<footer>CVAカメラ 0.13.0 / 研究用の試作。角度は2次元の側面投影で、マーカーの貼付位置とカメラの向きに依存します。</footer>
 </main>
-<script src="protocol.js?v=0.12.0"></script>
-<script src="save-gate.js?v=0.12.0"></script>
-<script src="app.js?v=0.12.0"></script>
+<script src="protocol.js?v=0.13.0"></script>
+<script src="save-gate.js?v=0.13.0"></script>
+<script src="app.js?v=0.13.0"></script>
+<script src="aim.js?v=0.13.0"></script>
 </body>
 </html>
